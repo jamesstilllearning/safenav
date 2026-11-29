@@ -536,13 +536,13 @@ class _NavItem extends StatelessWidget {
     final itemColor = isEmergency && isSelected
         ? colorScheme.error
         : isSelected
-        ? colorScheme.primary
+        ? colorScheme.secondary
         : colorScheme.onSurfaceVariant;
 
     final backgroundColor = isEmergency && isSelected
         ? colorScheme.errorContainer
         : isSelected
-        ? colorScheme.primaryContainer
+        ? colorScheme.secondaryContainer
         : Colors.transparent;
 
     return InkWell(

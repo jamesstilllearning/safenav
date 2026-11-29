@@ -3,7 +3,7 @@
 /// Alerts and notifications screen with filtering, search,
 /// real-time Firestore updates, and detailed alert views.
 ///
-/// Follows the Figma Alerts design as the visual source of truth while
+/// Follows the Figma Alert design as the visual source of truth while
 /// preserving all existing functionality: Firebase Cloud Messaging,
 /// Firestore alert data, acknowledgment workflows, and alert creation.
 library;
@@ -155,6 +155,35 @@ class FilterParams {
 }
 
 // ============================================================================
+// Severity and status color helpers (theme-based, no hardcoded colors)
+// ============================================================================
+
+Color _severityColor(AlertSeverity severity, ColorScheme colorScheme) {
+  switch (severity) {
+    case AlertSeverity.emergency:
+    case AlertSeverity.critical:
+      return colorScheme.error;
+    case AlertSeverity.warning:
+      return colorScheme.tertiary;
+    case AlertSeverity.info:
+      return colorScheme.secondary;
+  }
+}
+
+Color _statusColor(AlertStatus status, ColorScheme colorScheme) {
+  switch (status) {
+    case AlertStatus.active:
+      return colorScheme.primary;
+    case AlertStatus.acknowledged:
+      return colorScheme.secondary;
+    case AlertStatus.resolved:
+      return colorScheme.onSurfaceVariant;
+    case AlertStatus.expired:
+      return colorScheme.tertiary;
+  }
+}
+
+// ============================================================================
 // AlertsScreen
 // ============================================================================
 
@@ -169,6 +198,11 @@ class AlertsScreen extends ConsumerStatefulWidget {
 class _AlertsScreenState extends ConsumerState<AlertsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  late final List<_MissedCall> _missedCalls;
+
+  /// Placeholder badge for the Messages tab (Figma shows 5). There is no
+  /// messaging data source yet.
+  final int _messagesBadgeCount = 5;
   AlertSeverity? _selectedSeverity;
   AlertType? _selectedType;
   String _searchQuery = '';
@@ -180,7 +214,15 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: _AlertsDesign.initialTabIndex,
+    );
+    // Rebuild when the selected tab changes so the body, header actions and
+    // FAB follow the active tab.
+    _tabController.addListener(_onTabChanged);
+    _missedCalls = _MissedCall.samples();
     _scrollController.addListener(_onScroll);
     // Initialize FCM for push notifications
     _initFCM();
@@ -191,6 +233,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     _fcmRegistrationSubscription?.cancel();
     _foregroundMessageSubscription?.cancel();
     _openedMessageSubscription?.cancel();
+    _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -273,6 +316,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     final title = data['title'] ?? message.notification?.title ?? 'New Alert';
     final body = data['message'] ?? message.notification?.body ?? '';
     final severity = data['severity'] ?? 'info';
+    final colorScheme = Theme.of(context).colorScheme;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -286,7 +330,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
           ],
         ),
         behavior: SnackBarBehavior.floating,
-        backgroundColor: _getSeverityColorFromString(severity),
+        backgroundColor: _getSeverityColorFromString(severity, colorScheme),
         duration: const Duration(seconds: 5),
         action: SnackBarAction(
           label: 'View',
@@ -301,16 +345,20 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     );
   }
 
-  Color _getSeverityColorFromString(String severity) {
+  Color _getSeverityColorFromString(String severity, ColorScheme colorScheme) {
     switch (severity.toLowerCase()) {
       case 'emergency':
       case 'critical':
-        return Colors.red;
+        return colorScheme.error;
       case 'warning':
-        return Colors.amber.shade800;
+        return colorScheme.tertiary;
       default:
-        return Colors.blue;
+        return colorScheme.secondary;
     }
+  }
+
+  void _onTabChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onScroll() {
@@ -325,47 +373,31 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     final colorScheme = Theme.of(context).colorScheme;
     final currentUser = ref.watch(currentUserProvider);
     final canCreateAlert = currentUser != null && currentUser.canAccessAdmin;
+    final isAlertTab = _tabController.index == 0;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Alerts'),
-        centerTitle: false,
-        elevation: 0,
-        backgroundColor: colorScheme.surface,
-        foregroundColor: colorScheme.onSurface,
-        surfaceTintColor: Colors.transparent,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
-          child: _buildFilterTabs(context),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.search),
-            onPressed: () => _showSearchDialog(context),
-            tooltip: 'Search alerts',
-          ),
-          IconButton(
-            icon: const Icon(Icons.filter_list),
-            onPressed: () => _showFilterDialog(context),
-            tooltip: 'Filter alerts',
-          ),
-        ],
-      ),
+      backgroundColor: _AlertsDesign.background,
       body: SafeArea(
+        bottom: false,
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Active filters indicator
-            if (_selectedSeverity != null ||
-                _selectedType != null ||
-                _searchQuery.isNotEmpty)
+            _buildHeader(context, showActions: isAlertTab),
+            _buildFilterTabs(context),
+
+            // Active filters indicator (Alert tab only)
+            if (isAlertTab &&
+                (_selectedSeverity != null ||
+                    _selectedType != null ||
+                    _searchQuery.isNotEmpty))
               _buildActiveFilters(context),
 
-            // Alerts list with real-time updates
+            // Tab content
             Expanded(child: _buildAlertsList(context)),
           ],
         ),
       ),
-      floatingActionButton: canCreateAlert
+      floatingActionButton: (canCreateAlert && isAlertTab)
           ? FloatingActionButton.extended(
               onPressed: () => _navigateToCreateAlert(context),
               icon: const Icon(Icons.add_alert),
@@ -377,60 +409,82 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     );
   }
 
+  /// "Alert" page title. Search / filter stay available on the Alert tab only,
+  /// so the Missed calls and Messages tabs match the Figma header exactly.
+  Widget _buildHeader(BuildContext context, {required bool showActions}) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 25),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Alert',
+              style: TextStyle(
+                fontSize: 24,
+                height: 1.2,
+                fontWeight: FontWeight.w700,
+                color: _AlertsDesign.textPrimary,
+              ),
+            ),
+          ),
+          if (showActions) ...[
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.search),
+              onPressed: () => _showSearchDialog(context),
+              tooltip: 'Search alerts',
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.filter_list),
+              onPressed: () => _showFilterDialog(context),
+              tooltip: 'Filter alerts',
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Segmented tab control: grey track, white selected pill, bold labels with
+  /// counts ("Missed calls 3", "Messages 5").
   Widget _buildFilterTabs(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final missedCount = _missedCalls.length;
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      height: 50,
+      margin: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.3),
-        ),
+        color: _AlertsDesign.tabTrack,
+        borderRadius: BorderRadius.circular(12),
       ),
       child: TabBar(
         controller: _tabController,
         tabs: [
-          Tab(
-            icon: const Icon(Icons.notifications_outlined, size: 20),
-            text: 'Alert',
-          ),
-          Tab(
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.call_missed_outgoing, size: 18),
-                SizedBox(width: 6),
-                Text('Missed calls'),
-              ],
-            ),
-          ),
-          Tab(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.message_outlined, size: 20),
-                const SizedBox(width: 6),
-                const Text('Messages'),
-              ],
-            ),
-          ),
+          const Tab(height: 50, text: 'Alert'),
+          Tab(height: 50, text: 'Missed calls $missedCount'),
+          Tab(height: 50, text: 'Messages $_messagesBadgeCount'),
         ],
-        labelStyle: Theme.of(context)
-            .textTheme
-            .labelMedium
-            ?.copyWith(fontWeight: FontWeight.w600),
-        unselectedLabelStyle: Theme.of(context)
-            .textTheme
-            .labelMedium
-            ?.copyWith(fontWeight: FontWeight.w400),
+        labelPadding: EdgeInsets.zero,
+        labelColor: _AlertsDesign.textPrimary,
+        unselectedLabelColor: _AlertsDesign.textPrimary,
+        labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+        ),
         indicatorSize: TabBarIndicatorSize.tab,
+        indicatorPadding: const EdgeInsets.symmetric(
+          horizontal: 8,
+          vertical: 5,
+        ),
         indicator: BoxDecoration(
-          color: colorScheme.primaryContainer,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
         ),
         dividerColor: Colors.transparent,
+        overlayColor: WidgetStateProperty.all(Colors.transparent),
+        splashFactory: NoSplash.splashFactory,
       ),
     );
   }
@@ -443,7 +497,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
       filters.add(
         AppChip(
           label: _selectedSeverity!.displayName,
-          backgroundColor: _getSeverityColor(_selectedSeverity!)
+          backgroundColor: _severityColor(_selectedSeverity!, colorScheme)
               .withValues(alpha: 0.15),
           onDeleted: () => setState(() => _selectedSeverity = null),
         ),
@@ -500,10 +554,12 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   Widget _buildAlertsList(BuildContext context) {
     final tabIndex = _tabController.index;
 
-    // Missed calls and Messages tabs have no backing data source (no call-log
-    // or messaging infrastructure exists in the project). Show honest empty
-    // states instead of mapping alert data to these tabs.
-    if (tabIndex == 1 || tabIndex == 2) {
+    // Missed calls: UI built from the Figma reference using placeholder data.
+    // Messages: no data source yet, so an honest empty state is shown.
+    if (tabIndex == 1) {
+      return _buildMissedCallsList(context);
+    }
+    if (tabIndex == 2) {
       return _buildEmptyState(context);
     }
 
@@ -589,6 +645,62 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     );
   }
 
+  Widget _buildMissedCallsList(BuildContext context) {
+    if (_missedCalls.isEmpty) return _buildEmptyState(context);
+
+    final sections = _groupMissedCalls(_missedCalls);
+
+    return ListView(
+      controller: _scrollController,
+      padding: const EdgeInsets.fromLTRB(16, 46, 16, 24),
+      children: [
+        for (var i = 0; i < sections.length; i++) ...[
+          if (i > 0) const SizedBox(height: 48),
+          Text(
+            sections[i].label,
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.2,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.2,
+              color: _AlertsDesign.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 13),
+          for (var j = 0; j < sections[i].calls.length; j++) ...[
+            if (j > 0) const SizedBox(height: 17),
+            _MissedCallCard(
+              call: sections[i].calls[j],
+              onCallBack: () => _onCallBack(sections[i].calls[j]),
+              onMessage: () => _onMessage(sections[i].calls[j]),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  void _onCallBack(_MissedCall call) {
+    final phone = call.phoneNumber;
+    _showInfo(
+      phone == null || phone.isEmpty
+          ? 'No phone number available for ${call.name} yet'
+          : 'Calling ${call.name}…',
+    );
+  }
+
+  void _onMessage(_MissedCall call) {
+    _showInfo('Messaging ${call.name} is not available yet');
+  }
+
+  void _showInfo(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+  }
+
   Widget _buildShimmerList(BuildContext context) {
     return ListView.separated(
       padding: const EdgeInsets.all(16),
@@ -640,32 +752,16 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     );
   }
 
-  Color _getSeverityColor(AlertSeverity severity) {
-    switch (severity) {
-      case AlertSeverity.emergency:
-        return Colors.red;
-      case AlertSeverity.critical:
-        return Colors.red;
-      case AlertSeverity.warning:
-        return Colors.amber;
-      case AlertSeverity.info:
-        return Colors.blue;
-    }
-  }
-
   void _showSearchDialog(BuildContext context) {
     final controller = TextEditingController(text: _searchQuery);
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Search Alerts'),
-        content: TextField(
+        content: AppTextField(
           controller: controller,
-          decoration: const InputDecoration(
-            hintText: 'Search by title, message, or location...',
-            prefixIcon: Icon(Icons.search),
-          ),
-          autofocus: true,
+          hint: 'Search by title, message, or location...',
+          prefixIcon: Icons.search,
           onSubmitted: (value) {
             setState(() => _searchQuery = value);
             Navigator.pop(context);
@@ -716,9 +812,9 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                   return AppFilterChip(
                     label: severity.displayName,
                     selected: isSelected,
-                    backgroundColor: _getSeverityColor(severity)
+                    backgroundColor: _severityColor(severity, colorScheme)
                         .withValues(alpha: 0.15),
-                    selectedColor: _getSeverityColor(severity)
+                    selectedColor: _severityColor(severity, colorScheme)
                         .withValues(alpha: 0.25),
                     onSelected: (selected) {
                       setStateDialog(
@@ -801,12 +897,13 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     final result = await repository.acknowledgeAlert(alert.id, currentUser.id);
 
     if (context.mounted) {
+      final colorScheme = Theme.of(context).colorScheme;
       if (result.isSuccess) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Alert acknowledged'),
             behavior: SnackBarBehavior.floating,
-            backgroundColor: Colors.green,
+            backgroundColor: colorScheme.primary,
           ),
         );
         // The stream provider will automatically update the UI
@@ -815,7 +912,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
           SnackBar(
             content: Text('Failed to acknowledge: ${result.failure.message}'),
             behavior: SnackBarBehavior.floating,
-            backgroundColor: Theme.of(context).colorScheme.error,
+            backgroundColor: colorScheme.error,
           ),
         );
       }
@@ -824,7 +921,326 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
 }
 
 // ============================================================================
-// Alert tile widget - Figma-inspired design with avatar, name, role, actions
+// Figma design tokens (Alert screen)
+// ============================================================================
+
+class _AlertsDesign {
+  const _AlertsDesign._();
+
+  /// Screen opens on "Missed calls" to match the Figma reference frame.
+  /// Set to 0 to open on the "Alert" tab instead.
+  static const int initialTabIndex = 1;
+
+  static const Color background = Color(0xFFF5F6F8);
+  static const Color tabTrack = Color(0xFFEEEEEE);
+  static const Color cardFill = Colors.white;
+  static const Color cardBorder = Color(0xFFB7CBCB);
+  static const Color avatarFill = Color(0xFFD9D9D9);
+  static const Color callBack = Color(0xFFFF0000);
+  static const Color textPrimary = Color(0xFF111111);
+  static const Color textSecondary = Color(0xFF4D4D4D);
+}
+
+// ============================================================================
+// Missed call model (placeholder until Firestore contacts are connected)
+// ============================================================================
+
+@immutable
+class _MissedCall {
+  const _MissedCall({
+    required this.contactId,
+    required this.name,
+    required this.role,
+    required this.time,
+    this.phoneNumber,
+  });
+
+  final String contactId;
+  final String name;
+  final String role;
+  final DateTime time;
+  final String? phoneNumber;
+
+  String get initials {
+    final parts = name.trim().split(RegExp(r'\s+'))
+      ..removeWhere((p) => p.isEmpty);
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  /// Sample data mirroring the Figma reference.
+  static List<_MissedCall> samples() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    return [
+      _MissedCall(
+        contactId: 'sample_1',
+        name: 'Claris Lucero',
+        role: 'Medic',
+        time: today.add(const Duration(hours: 9, minutes: 45)),
+      ),
+      _MissedCall(
+        contactId: 'sample_2',
+        name: 'Bryan Daniel',
+        role: 'Security',
+        time: today.add(const Duration(hours: 10, minutes: 21)),
+      ),
+      _MissedCall(
+        contactId: 'sample_3',
+        name: 'Pia Nueva',
+        role: 'Nurse',
+        time: yesterday.add(const Duration(hours: 14, minutes: 43)),
+      ),
+    ];
+  }
+}
+
+class _MissedCallSection {
+  const _MissedCallSection(this.label, this.calls);
+  final String label;
+  final List<_MissedCall> calls;
+}
+
+/// Groups calls into TODAY / YESTERDAY / dated sections, keeping input order.
+List<_MissedCallSection> _groupMissedCalls(List<_MissedCall> calls) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final yesterday = today.subtract(const Duration(days: 1));
+
+  const months = [
+    'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+    'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+  ];
+
+  String labelFor(DateTime t) {
+    final day = DateTime(t.year, t.month, t.day);
+    if (day == today) return 'TODAY';
+    if (day == yesterday) return 'YESTERDAY';
+    return '${months[t.month - 1]} ${t.day}, ${t.year}';
+  }
+
+  final sections = <_MissedCallSection>[];
+  for (final call in calls) {
+    final label = labelFor(call.time);
+    if (sections.isNotEmpty && sections.last.label == label) {
+      sections.last.calls.add(call);
+    } else {
+      sections.add(_MissedCallSection(label, [call]));
+    }
+  }
+  return sections;
+}
+
+String _formatClockTime(DateTime t) {
+  final hour12 = t.hour % 12 == 0 ? 12 : t.hour % 12;
+  final minute = t.minute.toString().padLeft(2, '0');
+  final suffix = t.hour >= 12 ? 'PM' : 'AM';
+  return '$hour12:$minute $suffix';
+}
+
+// ============================================================================
+// Missed call card (Figma: avatar, name/role, time, Call back + Message)
+// ============================================================================
+
+class _MissedCallCard extends StatelessWidget {
+  const _MissedCallCard({
+    required this.call,
+    required this.onCallBack,
+    required this.onMessage,
+  });
+
+  final _MissedCall call;
+  final VoidCallback onCallBack;
+  final VoidCallback onMessage;
+
+  static const double _avatarSize = 46;
+  static const double _buttonHeight = 32;
+  static const double _buttonMaxWidth = 105;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(24, 9, 20, 9),
+      decoration: BoxDecoration(
+        color: _AlertsDesign.cardFill,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _AlertsDesign.cardBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Avatar
+          Container(
+            width: _avatarSize,
+            height: _avatarSize,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              color: _AlertsDesign.avatarFill,
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              call.initials,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: _AlertsDesign.textPrimary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 13),
+
+          // Name / role / time + actions
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  height: _avatarSize,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              call.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                height: 1.25,
+                                fontWeight: FontWeight.w700,
+                                color: _AlertsDesign.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              call.role,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                height: 1.2,
+                                fontWeight: FontWeight.w700,
+                                color: _AlertsDesign.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          _formatClockTime(call.time),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            height: 1.2,
+                            fontWeight: FontWeight.w700,
+                            color: _AlertsDesign.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Padding(
+                  padding: const EdgeInsets.only(right: 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: _buttonMaxWidth,
+                          ),
+                          child: Semantics(
+                            button: true,
+                            label: 'Call back ${call.name}',
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: _buttonHeight,
+                              child: FilledButton(
+                                onPressed: onCallBack,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: _AlertsDesign.callBack,
+                                  foregroundColor: Colors.white,
+                                  padding: EdgeInsets.zero,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                child: const FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('Call back'),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: _buttonMaxWidth + 1,
+                          ),
+                          child: Semantics(
+                            button: true,
+                            label: 'Message ${call.name}',
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: _buttonHeight,
+                              child: OutlinedButton(
+                                onPressed: onMessage,
+                                style: OutlinedButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: _AlertsDesign.textPrimary,
+                                  padding: EdgeInsets.zero,
+                                  side: const BorderSide(
+                                    color: _AlertsDesign.cardBorder,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                child: const FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('Message'),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// Alert tile widget - design-system-consistent design with avatar, severity,
+// status, and actions
 // ============================================================================
 
 class _AlertTile extends StatelessWidget {
@@ -857,32 +1273,6 @@ class _AlertTile extends StatelessWidget {
         : alert.type.displayName;
   }
 
-  Color _getSeverityColor(AlertSeverity severity) {
-    switch (severity) {
-      case AlertSeverity.emergency:
-        return Colors.red;
-      case AlertSeverity.critical:
-        return Colors.red;
-      case AlertSeverity.warning:
-        return Colors.amber;
-      case AlertSeverity.info:
-        return Colors.blue;
-    }
-  }
-
-  Color _getStatusColor(AlertStatus status) {
-    switch (status) {
-      case AlertStatus.active:
-        return Colors.green;
-      case AlertStatus.acknowledged:
-        return Colors.blue;
-      case AlertStatus.resolved:
-        return Colors.grey;
-      case AlertStatus.expired:
-        return Colors.orange;
-    }
-  }
-
   String _formatTimestamp(DateTime timestamp) {
     final now = DateTime.now();
     final difference = now.difference(timestamp);
@@ -903,7 +1293,7 @@ class _AlertTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final severityColor = _getSeverityColor(alert.severity);
+    final severityColor = _severityColor(alert.severity, colorScheme);
     final isUnread = alert.status == AlertStatus.active;
 
     return AppCard(
@@ -1088,11 +1478,11 @@ class _AlertTile extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: _getStatusColor(alert.status)
+                    color: _statusColor(alert.status, colorScheme)
                         .withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: _getStatusColor(alert.status)
+                      color: _statusColor(alert.status, colorScheme)
                           .withValues(alpha: 0.5),
                     ),
                   ),
@@ -1102,7 +1492,7 @@ class _AlertTile extends StatelessWidget {
                         .textTheme
                         .labelSmall
                         ?.copyWith(
-                      color: _getStatusColor(alert.status),
+                      color: _statusColor(alert.status, colorScheme),
                       fontWeight: FontWeight.w600,
                       fontSize: 11,
                     ),
@@ -1127,8 +1517,8 @@ class _AlertTile extends StatelessWidget {
                     iconPosition: IconPosition.leading,
                     size: ButtonSize.small,
                     fullWidth: false,
-                    backgroundColor: Colors.green,
-                    foregroundColor: Colors.white,
+                    backgroundColor: colorScheme.primary,
+                    foregroundColor: colorScheme.onPrimary,
                     semanticLabel: 'Acknowledge this alert',
                   ),
                 ),
@@ -1233,32 +1623,6 @@ class _AlertDetailScreenState extends ConsumerState<AlertDetailScreen> {
     }
   }
 
-  Color _getSeverityColor(AlertSeverity severity) {
-    switch (severity) {
-      case AlertSeverity.emergency:
-        return Colors.red;
-      case AlertSeverity.critical:
-        return Colors.red;
-      case AlertSeverity.warning:
-        return Colors.amber;
-      case AlertSeverity.info:
-        return Colors.blue;
-    }
-  }
-
-  Color _getStatusColor(AlertStatus status) {
-    switch (status) {
-      case AlertStatus.active:
-        return Colors.green;
-      case AlertStatus.acknowledged:
-        return Colors.blue;
-      case AlertStatus.resolved:
-        return Colors.grey;
-      case AlertStatus.expired:
-        return Colors.orange;
-    }
-  }
-
   String _formatFullTimestamp(DateTime timestamp) {
     return '${timestamp.day}/${timestamp.month}/${timestamp.year} ${timestamp.hour.toString().padLeft(2, '0')}:${timestamp.minute.toString().padLeft(2, '0')}';
   }
@@ -1271,6 +1635,7 @@ class _AlertDetailScreenState extends ConsumerState<AlertDetailScreen> {
     final result = await repository.acknowledgeAlert(alert.id, currentUser.id);
 
     if (mounted) {
+      final colorScheme = Theme.of(context).colorScheme;
       if (result.isSuccess) {
         setState(() {
           _alert = result.value;
@@ -1279,7 +1644,7 @@ class _AlertDetailScreenState extends ConsumerState<AlertDetailScreen> {
           SnackBar(
             content: const Text('Alert acknowledged'),
             behavior: SnackBarBehavior.floating,
-            backgroundColor: Colors.green,
+            backgroundColor: colorScheme.primary,
           ),
         );
       } else {
@@ -1287,7 +1652,7 @@ class _AlertDetailScreenState extends ConsumerState<AlertDetailScreen> {
           SnackBar(
             content: Text('Failed to acknowledge: ${result.failure.message}'),
             behavior: SnackBarBehavior.floating,
-            backgroundColor: Theme.of(context).colorScheme.error,
+            backgroundColor: colorScheme.error,
           ),
         );
       }
@@ -1305,12 +1670,9 @@ class _AlertDetailScreenState extends ConsumerState<AlertDetailScreen> {
           children: [
             Text('Add resolution notes (optional):'),
             const SizedBox(height: 12),
-            TextField(
+            AppTextField(
               controller: controller,
-              decoration: const InputDecoration(
-                hintText: 'Resolution notes...',
-                border: OutlineInputBorder(),
-              ),
+              hint: 'Resolution notes...',
               maxLines: 3,
             ),
           ],
@@ -1351,6 +1713,7 @@ class _AlertDetailScreenState extends ConsumerState<AlertDetailScreen> {
     );
 
     if (mounted) {
+      final colorScheme = Theme.of(context).colorScheme;
       if (result.isSuccess) {
         setState(() {
           _alert = result.value;
@@ -1359,7 +1722,7 @@ class _AlertDetailScreenState extends ConsumerState<AlertDetailScreen> {
           SnackBar(
             content: const Text('Alert resolved'),
             behavior: SnackBarBehavior.floating,
-            backgroundColor: Colors.green,
+            backgroundColor: colorScheme.primary,
           ),
         );
       } else {
@@ -1367,7 +1730,7 @@ class _AlertDetailScreenState extends ConsumerState<AlertDetailScreen> {
           SnackBar(
             content: Text('Failed to resolve: ${result.failure.message}'),
             behavior: SnackBarBehavior.floating,
-            backgroundColor: Theme.of(context).colorScheme.error,
+            backgroundColor: colorScheme.error,
           ),
         );
       }
@@ -1432,7 +1795,7 @@ Sent via SAFENAV Cavite
 
     final alert = _alert!;
     final colorScheme = Theme.of(context).colorScheme;
-    final severityColor = _getSeverityColor(alert.severity);
+    final severityColor = _severityColor(alert.severity, colorScheme);
     final currentUser = ref.watch(currentUserProvider);
     final canResolve = currentUser != null && currentUser.canAccessAdmin;
     final hasCoordinates = alert.latitude != null && alert.longitude != null;
@@ -1440,7 +1803,7 @@ Sent via SAFENAV Cavite
     return Scaffold(
       appBar: AppBar(
         title: const Text('Alert Details'),
-        centerTitle: true,
+        centerTitle: false,
         elevation: 0,
         backgroundColor: colorScheme.surface,
         foregroundColor: colorScheme.onSurface,
@@ -1459,7 +1822,7 @@ Sent via SAFENAV Cavite
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Severity badge and type
+              // Severity, type, and status chips
               Row(
                 children: [
                   Container(
@@ -1511,11 +1874,11 @@ Sent via SAFENAV Cavite
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
-                      color: _getStatusColor(alert.status)
+                      color: _statusColor(alert.status, colorScheme)
                           .withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(
-                        color: _getStatusColor(alert.status)
+                        color: _statusColor(alert.status, colorScheme)
                             .withValues(alpha: 0.5),
                       ),
                     ),
@@ -1525,7 +1888,7 @@ Sent via SAFENAV Cavite
                           .textTheme
                           .labelSmall
                           ?.copyWith(
-                        color: _getStatusColor(alert.status),
+                        color: _statusColor(alert.status, colorScheme),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1684,10 +2047,9 @@ Sent via SAFENAV Cavite
                     runSpacing: 8,
                     children: alert.acknowledgedBy
                         .map(
-                          (userId) => Chip(
-                            label: Text(userId),
+                          (userId) => AppChip(
+                            label: userId,
                             backgroundColor: colorScheme.primaryContainer,
-                            labelStyle: TextStyle(color: colorScheme.primary),
                           ),
                         )
                         .toList(),
@@ -1750,8 +2112,8 @@ Sent via SAFENAV Cavite
                         iconPosition: IconPosition.leading,
                         size: ButtonSize.large,
                         fullWidth: false,
-                        backgroundColor: Colors.green,
-                        foregroundColor: Colors.white,
+                        backgroundColor: colorScheme.primary,
+                        foregroundColor: colorScheme.onPrimary,
                         semanticLabel: 'Acknowledge this alert',
                       ),
                     ),
@@ -1765,6 +2127,8 @@ Sent via SAFENAV Cavite
                           iconPosition: IconPosition.leading,
                           size: ButtonSize.large,
                           fullWidth: false,
+                          backgroundColor: colorScheme.secondary,
+                          foregroundColor: colorScheme.onSecondary,
                           semanticLabel: 'Resolve this alert',
                         ),
                       ),
@@ -1871,23 +2235,10 @@ class _RelatedAlertTile extends StatelessWidget {
 
   final Alert alert;
 
-  Color _getSeverityColor(AlertSeverity severity) {
-    switch (severity) {
-      case AlertSeverity.emergency:
-        return Colors.red;
-      case AlertSeverity.critical:
-        return Colors.red;
-      case AlertSeverity.warning:
-        return Colors.amber;
-      case AlertSeverity.info:
-        return Colors.blue;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final severityColor = _getSeverityColor(alert.severity);
+    final severityColor = _severityColor(alert.severity, colorScheme);
 
     return AppCard(
       margin: const EdgeInsets.only(bottom: 8),
@@ -1994,7 +2345,7 @@ class _CreateAlertScreenState extends ConsumerState<CreateAlertScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Create Alert'),
-        centerTitle: true,
+        centerTitle: false,
         elevation: 0,
         backgroundColor: colorScheme.surface,
         foregroundColor: colorScheme.onSurface,
@@ -2018,38 +2369,31 @@ class _CreateAlertScreenState extends ConsumerState<CreateAlertScreen> {
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
-                      TextFormField(
+                      AppTextField(
                         controller: _titleController,
-                        decoration: const InputDecoration(
-                          labelText: 'Title *',
-                          hintText: 'Enter alert title',
-                          prefixIcon: Icon(Icons.title),
-                        ),
+                        label: 'Title',
+                        hint: 'Enter alert title',
+                        prefixIcon: Icons.title,
                         validator: (value) =>
                             value?.isEmpty ?? true ? 'Title is required' : null,
                       ),
                       const SizedBox(height: 16),
-                      TextFormField(
+                      AppTextField(
                         controller: _messageController,
-                        decoration: const InputDecoration(
-                          labelText: 'Message *',
-                          hintText: 'Enter alert message',
-                          prefixIcon: Icon(Icons.message),
-                        ),
+                        label: 'Message',
+                        hint: 'Enter alert message',
+                        prefixIcon: Icons.message,
                         maxLines: 3,
                         validator: (value) => value?.isEmpty ?? true
                             ? 'Message is required'
                             : null,
                       ),
                       const SizedBox(height: 16),
-                      TextFormField(
+                      AppTextField(
                         controller: _locationController,
-                        decoration: const InputDecoration(
-                          labelText: 'Location Name',
-                          hintText:
-                              'e.g., Main Campus, Building A',
-                          prefixIcon: Icon(Icons.location_on),
-                        ),
+                        label: 'Location Name',
+                        hint: 'e.g., Main Campus, Building A',
+                        prefixIcon: Icons.location_on,
                       ),
                     ],
                   ),
@@ -2070,7 +2414,7 @@ class _CreateAlertScreenState extends ConsumerState<CreateAlertScreen> {
                       DropdownButtonFormField<AlertType>(
                         initialValue: _selectedType,
                         decoration: const InputDecoration(
-                          labelText: 'Alert Type *',
+                          labelText: 'Alert Type',
                           prefixIcon: Icon(Icons.category),
                         ),
                         items: AlertType.values.map((type) {
@@ -2092,7 +2436,7 @@ class _CreateAlertScreenState extends ConsumerState<CreateAlertScreen> {
                       DropdownButtonFormField<AlertSeverity>(
                         initialValue: _selectedSeverity,
                         decoration: const InputDecoration(
-                          labelText: 'Severity *',
+                          labelText: 'Severity',
                           prefixIcon: Icon(Icons.priority_high),
                         ),
                         items: AlertSeverity.values.map((severity) {
@@ -2200,14 +2544,11 @@ class _CreateAlertScreenState extends ConsumerState<CreateAlertScreen> {
                 const SizedBox(height: 12),
                 AppCard(
                   padding: const EdgeInsets.all(16),
-                  child: TextFormField(
+                  child: AppTextField(
                     controller: _instructionsController,
-                    decoration: const InputDecoration(
-                      labelText: 'User Instructions',
-                      hintText:
-                          'e.g., Follow evacuation route to assembly point',
-                      prefixIcon: Icon(Icons.info_outline),
-                    ),
+                    label: 'User Instructions',
+                    hint: 'e.g., Follow evacuation route to assembly point',
+                    prefixIcon: Icons.info_outline,
                     maxLines: 3,
                   ),
                 ),
@@ -2350,7 +2691,7 @@ class _CreateAlertScreenState extends ConsumerState<CreateAlertScreen> {
           SnackBar(
             content: const Text('Alert created successfully'),
             behavior: SnackBarBehavior.floating,
-            backgroundColor: Colors.green,
+            backgroundColor: Theme.of(context).colorScheme.primary,
           ),
         );
         context.pop();

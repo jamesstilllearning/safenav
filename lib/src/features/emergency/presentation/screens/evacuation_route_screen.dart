@@ -1,23 +1,30 @@
 /// SAFENAV CAVITE - Evacuation Route Screen
 ///
-/// Evacuation route screen per Figma Emergency (2).png.
+/// Evacuation route screen per Figma "Emergency (2)" reference:
+/// - White screen, bold "Evacuation route" title
+/// - Grey search field
+/// - "Help requested" status banner
+/// - Campus illustration map (assets/maps/campus_illustration.svg) with the
+///   "You're here" marker, yellow route line and exit label overlay
+/// - Action buttons: Share Location, Show the nearest safe zone,
+///   Call Security Campus
+/// - "Nearest Exits" list: black pill rows with a yellow GO button
 ///
-/// Uses the campus illustration SVG (assets/maps/campus_illustration.svg) as the
-/// visual map background — not OpenStreetMap. No graph data is modified or
-/// regenerated. The "You're here" marker uses real GPS location from
-/// LocationService; if no location is available, a location-unavailable state is
-/// shown instead of a placeholder marker.
+/// Uses the campus illustration SVG as the visual map background (not
+/// OpenStreetMap). No graph data is modified or regenerated. The "You're here"
+/// marker is only drawn when a real GPS location is available; otherwise a
+/// location-unavailable state is shown.
 ///
 /// Data gaps vs Figma:
-/// - The navigation graph does not define explicit "exit" nodes (only pathway/junction
-///   node types exist), so the "Assembly Points" section uses assembly points from the
-///   emergency repository as the nearest safe locations instead.
-/// - Real-time evacuation path lines on the SVG require coordinate projection from
-///   geographic LatLng to SVG viewBox space, which is not yet implemented. The map
-///   shows the campus illustration with a "You're here" marker only.
+/// - The navigation graph does not define explicit "exit" nodes, so the
+///   "Nearest Exits" list is fed by the nearest assembly point from the
+///   emergency repository.
+/// - Projecting geographic LatLng onto the SVG viewBox is not implemented yet.
+///   The route line and marker positions follow the Figma layout
+///   ([_kIllustrativeRoute]) and are NOT derived from live coordinates. Set
+///   [_kShowIllustrativeRoute] to false to hide the line and exit label until
+///   projection exists.
 library;
-
-import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -26,15 +33,57 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../shared/widgets/widgets.dart';
-import '../../../../core/theme/app_theme.dart';
 import '../../data/models/emergency_report.dart';
 import '../providers/emergency_providers.dart';
 import '../../../navigation/data/models/navigation_models.dart';
 import '../../../navigation/presentation/providers/navigation_providers.dart';
 
-/// SVG viewBox dimensions from campus_illustration.svg (the visual campus map)
-const double _svgViewBoxWidth = 2570.0;
-const double _svgViewBoxHeight = 1664.0;
+/// Design tokens sampled from the Figma "Emergency (2)" frame.
+class _EvacTokens {
+  const _EvacTokens._();
+
+  static const Color background = Colors.white;
+  static const Color surface = Color(0xFFEFEFEF); // search, banner, list panel
+  static const Color text = Colors.black;
+  static const Color hint = Color(0xFF5E5E5E);
+  static const Color green = Color(0xFF3CBD2A); // borders, exit label, check
+  static const Color greenFill = Color(0xFFC4F2B9); // light green buttons
+  static const Color greenText = Color(0xFF0F6B0A);
+  static const Color purple = Color(0xFF522E6B);
+  static const Color yellow = Color(0xFFF0DC00); // route line + GO
+  static const Color userDot = Color(0xFF0020EE);
+  static const Color userHalo = Color(0xFF6AEBFA);
+
+  /// Map frame in Figma: 347 x 232 (design px). Overlay coordinates below are
+  /// expressed in this space and scaled to the rendered map size.
+  static const double mapWidth = 347;
+  static const double mapHeight = 232;
+}
+
+/// Set to false to hide the Figma-positioned route line and exit label until
+/// LatLng -> SVG projection is implemented.
+const bool _kShowIllustrativeRoute = true;
+
+/// When true, the "Help requested" banner is only shown while the user has an
+/// active emergency report, so it never claims help is coming when no alert
+/// was sent.
+const bool _kHelpBannerRequiresActiveReport = true;
+
+/// Route polyline from the exit (bottom-left) to the user marker, in the
+/// 347 x 232 design space of the Figma map.
+const List<Offset> _kIllustrativeRoute = [
+  Offset(91, 212),
+  Offset(91, 112),
+  Offset(157, 112),
+  Offset(157, 131),
+  Offset(249, 131),
+  Offset(249, 120),
+  Offset(292, 120),
+  Offset(292, 98),
+];
+
+/// "You're here" marker centre in the design space.
+const Offset _kUserMarker = Offset(290, 94);
 
 /// Evacuation route screen - displayed when user taps "Enter evacuation route"
 class EvacuationRouteScreen extends ConsumerStatefulWidget {
@@ -46,7 +95,7 @@ class EvacuationRouteScreen extends ConsumerStatefulWidget {
 
 class _EvacuationRouteScreenState extends ConsumerState<EvacuationRouteScreen> {
   final TextEditingController _searchController = TextEditingController();
-  Timer? _debounce;
+  String _query = '';
 
   AssemblyPoint? _nearestAssemblyPoint;
   bool _assemblyPointLoading = true;
@@ -64,10 +113,13 @@ class _EvacuationRouteScreenState extends ConsumerState<EvacuationRouteScreen> {
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
+
+  // -----------------------------------------------------------------------
+  // Data + actions (unchanged behaviour)
+  // -----------------------------------------------------------------------
 
   Future<void> _loadAssemblyPoint() async {
     final locationResult = await ref.read(currentEmergencyLocationProvider.future);
@@ -79,7 +131,10 @@ class _EvacuationRouteScreenState extends ConsumerState<EvacuationRouteScreen> {
     final repository = ref.read(emergencyRepositoryProvider);
     final result = await repository.getNearestAssemblyPoint(locationResult.latLng);
     result.fold(
-      (failure) => {},
+      (failure) {
+        // Stop the loading spinner so the empty state can be shown.
+        if (mounted) setState(() => _assemblyPointLoading = false);
+      },
       (point) {
         if (mounted) {
           setState(() {
@@ -136,7 +191,8 @@ class _EvacuationRouteScreenState extends ConsumerState<EvacuationRouteScreen> {
       return;
     }
 
-    final shareText = 'My location: ${locationResult.latitude.toStringAsFixed(6)}, ${locationResult.longitude.toStringAsFixed(6)}';
+    final shareText =
+        'My location: ${locationResult.latitude.toStringAsFixed(6)}, ${locationResult.longitude.toStringAsFixed(6)}';
     await SharePlus.instance.share(ShareParams(
       text: shareText,
       subject: 'SAFENAV - My Location',
@@ -200,270 +256,622 @@ class _EvacuationRouteScreenState extends ConsumerState<EvacuationRouteScreen> {
     }
   }
 
-  void _navigateToAssemblyPoint() {
-    _showNearestSafeZone();
-  }
+  // -----------------------------------------------------------------------
+  // Build
+  // -----------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final hasActiveReport = ref.watch(activeEmergencyReportProvider).maybeWhen(
+          data: (report) => report != null && report.isActive,
+          orElse: () => false,
+        );
+    final showBanner = !_kHelpBannerRequiresActiveReport || hasActiveReport;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Evacuation route'),
-        centerTitle: false,
-        elevation: 0,
-        backgroundColor: colorScheme.surface,
-        foregroundColor: colorScheme.onSurface,
-        surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.pop(context),
-          tooltip: 'Back to emergency',
+      backgroundColor: _EvacTokens.background,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildHeader(),
+              const SizedBox(height: 20),
+              _buildSearchField(),
+              if (showBanner) ...[
+                const SizedBox(height: 35),
+                _buildHelpBanner(),
+                const SizedBox(height: 9),
+              ] else
+                const SizedBox(height: 24),
+              _buildMap(),
+              const SizedBox(height: 17),
+              _buildActionsRow(),
+              const SizedBox(height: 8),
+              _buildExitsPanel(),
+            ],
+          ),
         ),
       ),
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Search bar
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: AppTextField(
-                controller: _searchController,
-                hint: 'Search room, building, or facility',
-                prefixIcon: Icons.search,
-                onChanged: (value) {
-                  _debounce?.cancel();
-                  _debounce = Timer(const Duration(milliseconds: 300), () {
-                    // Search handled locally; results filtered against available exit data
-                  });
-                },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Header + search
+  // -----------------------------------------------------------------------
+
+  Widget _buildHeader() {
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Text(
+        'Evacuation route',
+        style: TextStyle(
+          color: _EvacTokens.text,
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          height: 1.2,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSearchField() {
+    const radius = BorderRadius.all(Radius.circular(12));
+    const noBorder = OutlineInputBorder(borderRadius: radius, borderSide: BorderSide.none);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: SizedBox(
+        height: 50,
+        child: TextField(
+          controller: _searchController,
+          onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+          textInputAction: TextInputAction.search,
+          cursorColor: _EvacTokens.text,
+          style: const TextStyle(color: _EvacTokens.text, fontSize: 16),
+          decoration: const InputDecoration(
+            filled: true,
+            fillColor: _EvacTokens.surface,
+            hintText: 'Search room, building, or facility',
+            hintStyle: TextStyle(color: _EvacTokens.hint, fontSize: 16),
+            prefixIcon: Icon(Icons.search, color: Color(0xFF444444), size: 20),
+            contentPadding: EdgeInsets.symmetric(vertical: 14),
+            border: noBorder,
+            enabledBorder: noBorder,
+            focusedBorder: noBorder,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // "Help requested" banner
+  // -----------------------------------------------------------------------
+
+  Widget _buildHelpBanner() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(horizontal: 23),
+      padding: const EdgeInsets.fromLTRB(21, 11, 21, 10),
+      decoration: BoxDecoration(
+        color: _EvacTokens.surface,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 16,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: _EvacTokens.green,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: const Icon(Icons.check, color: Colors.white, size: 13),
               ),
-            ),
-
-            // Help requested banner
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16.0),
-              color: AppColors.successContainer,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.info, color: AppColors.success, size: 24),
-                  const SizedBox(width: 12.0),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Help requested',
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.onSuccess,
-                          ),
-                        ),
-                        const SizedBox(height: 4.0),
-                        Text(
-                          'Campus security has your location and is sending someone to assist you.',
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: AppColors.onSuccess.withValues(alpha: 0.9),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              const SizedBox(width: 8),
+              const Text(
+                'Help requested',
+                style: TextStyle(
+                  color: _EvacTokens.text,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Campus security has your location and is sending someone to assist you.',
+            style: TextStyle(
+              color: _EvacTokens.text,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              height: 1.2,
             ),
+          ),
+        ],
+      ),
+    );
+  }
 
-            const SizedBox(height: 16.0),
+  // -----------------------------------------------------------------------
+  // Map: campus illustration + overlay
+  // -----------------------------------------------------------------------
 
-            // Campus map using campus illustration SVG
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final screenWidth = constraints.maxWidth;
-                  final screenHeight = screenWidth * (_svgViewBoxHeight / _svgViewBoxWidth);
+  Widget _buildMap() {
+    final showMarkers = _currentLocation != null;
+    final showRoute = showMarkers && _kShowIllustrativeRoute && _nearestAssemblyPoint != null;
 
-                  return Stack(
-                    children: [
-                      // Campus map SVG (visual campus illustration)
-                      SizedBox(
-                        width: screenWidth,
-                        height: screenHeight,
-                        child: SvgPicture.asset(
-                          'assets/maps/campus_illustration.svg',
-                          fit: BoxFit.fill,
-                        ),
-                      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 23),
+      child: AspectRatio(
+        aspectRatio: _EvacTokens.mapWidth / _EvacTokens.mapHeight,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            color: _EvacTokens.surface,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Campus illustration (visual campus map)
+                SvgPicture.asset(
+                  'assets/maps/campus_illustration.svg',
+                  fit: BoxFit.cover,
+                ),
 
-                      // "You're here" marker — only shown when real GPS location is available
-                      if (_currentLocation != null)
-                        Positioned(
-                          left: screenWidth / 2 - 10,
-                          top: screenHeight / 2 - 10,
-                          child: Container(
-                            width: 20,
-                            height: 20,
-                            decoration: BoxDecoration(
-                              color: AppColors.mapUserLocation,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 3),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AppColors.mapUserLocationPulse,
-                                  blurRadius: 8,
-                                  spreadRadius: 2,
+                // Route + markers overlay (scaled from the 347 x 232 design space)
+                if (showMarkers)
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final w = constraints.maxWidth;
+                      final h = constraints.maxHeight;
+                      final sx = w / _EvacTokens.mapWidth;
+                      final sy = h / _EvacTokens.mapHeight;
+
+                      return Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          if (showRoute)
+                            Positioned.fill(
+                              child: CustomPaint(painter: _RoutePainter(sx: sx, sy: sy)),
+                            ),
+
+                          // Exit label (bottom-left, where the route starts)
+                          if (showRoute)
+                            Positioned(
+                              left: 71 * sx,
+                              bottom: 0,
+                              child: _ExitLabel(label: _nearestAssemblyPoint!.name),
+                            ),
+
+                          // Halo + "You're here" dot
+                          Positioned(
+                            left: _kUserMarker.dx * sx - 15,
+                            top: _kUserMarker.dy * sy - 15,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              alignment: Alignment.center,
+                              decoration: const BoxDecoration(
+                                color: _EvacTokens.userHalo,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Container(
+                                width: 16,
+                                height: 16,
+                                decoration: BoxDecoration(
+                                  color: _EvacTokens.userDot,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 3),
                                 ),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                      // You're here label with real coordinates
-                      if (_currentLocation != null)
-                        Positioned(
-                          left: screenWidth / 2 + 12,
-                          top: screenHeight / 2 - 10,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: AppColors.mapUserLocation),
-                            ),
-                            child: Text(
-                              "You're here",
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.black87,
                               ),
                             ),
                           ),
-                        ),
 
-                      // Location unavailable state
-                      if (_locationLoading)
-                        const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: InlineLoading(message: 'Getting your location...'),
+                          // "You're here" label above the dot
+                          Positioned(
+                            left: _kUserMarker.dx * sx - 40,
+                            top: _kUserMarker.dy * sy - 15 - 17,
+                            width: 80,
+                            child: const Text(
+                              "You're here",
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: _EvacTokens.text,
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
-                        )
-                      else if (_currentLocation == null)
-                        const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: _LocationUnavailableState(),
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-
-            // Action buttons: Share Location, Show nearest safe zone, Call Security Campus
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: AppFilledButton(
-                          onPressed: _shareLocation,
-                          label: 'Share Location',
-                          icon: Icons.share,
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: AppColors.onPrimary,
-                          size: ButtonSize.large,
-                          semanticLabel: 'Share my location',
-                        ),
-                      ),
-                      const SizedBox(width: 8.0),
-                      Expanded(
-                        child: AppFilledButton(
-                          onPressed: _showNearestSafeZone,
-                          label: 'Show nearest safe zone',
-                          icon: Icons.safety_check,
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: AppColors.onPrimary,
-                          size: ButtonSize.large,
-                          semanticLabel: 'Show nearest safe zone',
-                        ),
-                      ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
-                  const SizedBox(height: 8.0),
-                  SizedBox(
-                    width: double.infinity,
-                    child: AppOutlinedButton(
-                      onPressed: _callSecurityCampus,
-                      label: 'Call Security Campus',
-                      icon: Icons.call,
-                      borderColor: Colors.purple,
-                      foregroundColor: Colors.purple,
-                      size: ButtonSize.large,
-                      semanticLabel: 'Call campus security',
+
+                // Location loading / unavailable states
+                if (_locationLoading)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: InlineLoading(message: 'Getting your location...'),
+                    ),
+                  )
+                else if (_currentLocation == null)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: _LocationUnavailableState(),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Action buttons + "Nearest Exits" title
+  // -----------------------------------------------------------------------
+
+  Widget _buildActionsRow() {
+    const buttonHeight = 41.0;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 23),
+      child: SizedBox(
+        height: buttonHeight * 2 + 5,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Left column: Share Location (top) + "Nearest Exits" title (bottom)
+            Expanded(
+              flex: 97,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: _PillButton(
+                      label: 'Share Location',
+                      fontSize: 11,
+                      height: buttonHeight,
+                      fill: _EvacTokens.greenFill,
+                      textColor: _EvacTokens.greenText,
+                      borderColor: _EvacTokens.green,
+                      semanticLabel: 'Share my location',
+                      onPressed: _shareLocation,
+                    ),
+                  ),
+                  const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        'Nearest Exits',
+                        style: TextStyle(
+                          color: _EvacTokens.text,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-
-            const SizedBox(height: 16.0),
-
-            // Assembly Points section
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0),
-              child: SectionHeader(
-                title: 'Assembly Points',
-                icon: Icons.safety_check,
-                style: SectionHeaderStyle.standard,
+            const Spacer(flex: 85),
+            // Right column: Show the nearest safe zone + Call Security Campus
+            Expanded(
+              flex: 165,
+              child: Column(
+                children: [
+                  _PillButton(
+                    label: 'Show the nearest safe zone',
+                    fontSize: 12,
+                    height: buttonHeight,
+                    fill: _EvacTokens.greenFill,
+                    textColor: _EvacTokens.greenText,
+                    borderColor: _EvacTokens.green,
+                    semanticLabel: 'Show nearest safe zone',
+                    onPressed: _showNearestSafeZone,
+                  ),
+                  const SizedBox(height: 5),
+                  _PillButton(
+                    label: 'Call Security Campus',
+                    fontSize: 13,
+                    height: buttonHeight,
+                    fill: _EvacTokens.purple,
+                    textColor: Colors.white,
+                    borderColor: _EvacTokens.purple,
+                    semanticLabel: 'Call campus security',
+                    onPressed: _callSecurityCampus,
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 8.0),
-
-            // Assembly points list (using assembly points as nearest safe zones)
-            _buildAssemblyPoints(context),
-
-            const SizedBox(height: 32.0),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildAssemblyPoints(BuildContext context) {
+  // -----------------------------------------------------------------------
+  // Nearest Exits panel
+  // -----------------------------------------------------------------------
+
+  Widget _buildExitsPanel() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(horizontal: 23),
+      padding: const EdgeInsets.fromLTRB(17, 22, 17, 22),
+      decoration: BoxDecoration(
+        color: _EvacTokens.surface,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: _buildExitsContent(),
+    );
+  }
+
+  Widget _buildExitsContent() {
     if (_assemblyPointLoading) {
       return const Padding(
-        padding: EdgeInsets.all(16.0),
+        padding: EdgeInsets.symmetric(vertical: 8),
         child: Center(child: InlineLoading(message: 'Loading safe zones...')),
       );
     }
 
-    if (_nearestAssemblyPoint == null) {
+    final point = _nearestAssemblyPoint;
+    if (point == null) {
+      return const _EmptyAssemblyPointsState();
+    }
+
+    final building = point.buildingId ?? 'Assembly Point';
+    final matchesQuery = _query.isEmpty ||
+        point.name.toLowerCase().contains(_query) ||
+        building.toLowerCase().contains(_query);
+
+    if (!matchesQuery) {
       return const Padding(
-        padding: EdgeInsets.all(16.0),
-        child: _EmptyAssemblyPointsState(),
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Center(
+          child: Text(
+            'No matching exits',
+            style: TextStyle(
+              color: _EvacTokens.hint,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
       );
     }
 
+    final spots = point.availableCapacity > 0
+        ? '${point.availableCapacity} spots available'
+        : 'At capacity';
+
     return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        _AssemblyPointListItem(
-          name: _nearestAssemblyPoint!.name,
-          subtitle: 'Assembly Point - ${_nearestAssemblyPoint!.buildingId ?? 'Campus'}',
-          distance: _nearestAssemblyPoint!.availableCapacity > 0
-              ? '${_nearestAssemblyPoint!.availableCapacity} spots available'
-              : 'At capacity',
-          onGo: _navigateToAssemblyPoint,
+        _ExitListItem(
+          name: point.name,
+          detail: building,
+          semanticLabel: 'Go to ${point.name}, $building, $spots',
+          onGo: _showNearestSafeZone,
         ),
       ],
+    );
+  }
+}
+
+/// Draws the yellow route line + white start dot over the map.
+class _RoutePainter extends CustomPainter {
+  final double sx;
+  final double sy;
+
+  const _RoutePainter({required this.sx, required this.sy});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (_kIllustrativeRoute.length < 2) return;
+
+    final path = Path()
+      ..moveTo(_kIllustrativeRoute.first.dx * sx, _kIllustrativeRoute.first.dy * sy);
+    for (final p in _kIllustrativeRoute.skip(1)) {
+      path.lineTo(p.dx * sx, p.dy * sy);
+    }
+
+    final line = Paint()
+      ..color = _EvacTokens.yellow
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeCap = StrokeCap.butt
+      ..isAntiAlias = true;
+    canvas.drawPath(path, line);
+
+    // White start dot at the exit end of the route
+    canvas.drawCircle(
+      Offset(_kIllustrativeRoute.first.dx * sx, _kIllustrativeRoute.first.dy * sy),
+      4.5,
+      Paint()..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RoutePainter old) => old.sx != sx || old.sy != sy;
+}
+
+/// Green exit tag at the start of the route (Figma: "EXIT C").
+class _ExitLabel extends StatelessWidget {
+  final String label;
+
+  const _ExitLabel({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 34, maxWidth: 110, minHeight: 18),
+      child: Container(
+        color: _EvacTokens.green,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        alignment: Alignment.center,
+        child: Text(
+          label.toUpperCase(),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 8,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pill-shaped action button (Figma: green outlined / purple filled).
+class _PillButton extends StatelessWidget {
+  final String label;
+  final double fontSize;
+  final double height;
+  final Color fill;
+  final Color textColor;
+  final Color borderColor;
+  final String semanticLabel;
+  final VoidCallback onPressed;
+
+  const _PillButton({
+    required this.label,
+    required this.fontSize,
+    required this.height,
+    required this.fill,
+    required this.textColor,
+    required this.borderColor,
+    required this.semanticLabel,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      excludeSemantics: true,
+      onTap: onPressed,
+      child: Material(
+        color: fill,
+        clipBehavior: Clip.antiAlias,
+        shape: StadiumBorder(side: BorderSide(color: borderColor, width: 1)),
+        child: InkWell(
+          onTap: onPressed,
+          child: SizedBox(
+            width: double.infinity,
+            height: height,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: fontSize,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Black pill row with a yellow GO button (Figma "Nearest Exits" item).
+class _ExitListItem extends StatelessWidget {
+  final String name;
+  final String detail;
+  final String semanticLabel;
+  final VoidCallback onGo;
+
+  const _ExitListItem({
+    required this.name,
+    required this.detail,
+    required this.semanticLabel,
+    required this.onGo,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      excludeSemantics: true,
+      onTap: onGo,
+      child: Material(
+        color: Colors.black,
+        clipBehavior: Clip.antiAlias,
+        shape: const StadiumBorder(side: BorderSide(color: _EvacTokens.green, width: 1)),
+        child: InkWell(
+          onTap: onGo,
+          child: SizedBox(
+            height: 40,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 13, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '$name  ·  $detail',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 48,
+                    height: 25,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _EvacTokens.yellow,
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: const Text(
+                      'GO',
+                      style: TextStyle(
+                        color: Colors.black,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -474,29 +882,27 @@ class _EmptyAssemblyPointsState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return AppCard(
-      padding: const EdgeInsets.all(24.0),
-      child: Column(
-        children: [
-          Icon(Icons.safety_check, size: 48, color: colorScheme.onSurfaceVariant),
-          const SizedBox(height: 12.0),
-          Text(
-            'No assembly point data available',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
+    return const Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.safety_check, size: 40, color: _EvacTokens.hint),
+        SizedBox(height: 8),
+        Text(
+          'No assembly point data available',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: _EvacTokens.text,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
           ),
-          const SizedBox(height: 8.0),
-          Text(
-            'Assembly point data is not yet configured in the emergency system.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
+        ),
+        SizedBox(height: 4),
+        Text(
+          'Assembly point data is not yet configured in the emergency system.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: _EvacTokens.hint, fontSize: 11),
+        ),
+      ],
     );
   }
 }
@@ -507,86 +913,32 @@ class _LocationUnavailableState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return AppCard(
-      padding: const EdgeInsets.all(24.0),
-      child: Column(
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: const Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.location_off, size: 48, color: colorScheme.onSurfaceVariant),
-          const SizedBox(height: 12.0),
+          Icon(Icons.location_off, size: 32, color: _EvacTokens.hint),
+          SizedBox(height: 8),
           Text(
             'Location unavailable',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
+            style: TextStyle(
+              color: _EvacTokens.text,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 8.0),
+          SizedBox(height: 4),
           Text(
             'Unable to determine your current location. Please enable GPS and try again.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
             textAlign: TextAlign.center,
+            style: TextStyle(color: _EvacTokens.hint, fontSize: 11),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Individual assembly point list item with GO button
-class _AssemblyPointListItem extends StatelessWidget {
-  final String name;
-  final String subtitle;
-  final String distance;
-  final VoidCallback onGo;
-
-  const _AssemblyPointListItem({
-    required this.name,
-    required this.subtitle,
-    required this.distance,
-    required this.onGo,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      margin: const EdgeInsets.only(bottom: 8.0),
-      child: ListTile(
-        contentPadding: const EdgeInsets.all(16.0),
-        title: Text(
-          name,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: 4.0),
-            Text(
-              subtitle,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 2.0),
-            Text(
-              distance,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-        trailing: AppTextButton(
-          onPressed: onGo,
-          label: 'GO',
-          icon: Icons.arrow_forward,
-          size: ButtonSize.small,
-        ),
       ),
     );
   }

@@ -55,9 +55,9 @@ class BeginScreen extends ConsumerWidget {
                       const SizedBox(width: AppSpacing.sm),
                       // Green SAFENAV navigation icon.
                       Icon(
-                        Icons.explore,
+                        Icons.map_rounded,
                         color: AppColors.primaryLight,
-                        size: 56,
+                        size: 72,
                       ),
                     ],
                   ),
@@ -102,9 +102,8 @@ class BeginScreen extends ConsumerWidget {
                   AppFilledButton(
                     onPressed: () => context.go(AppRoutes.home),
                     label: 'BEGIN',
-                    icon: Icons.login,
                     iconPosition: IconPosition.trailing,
-                    size: ButtonSize.large,
+                    size: ButtonSize.medium,
                     backgroundColor: AppColors.primaryLight,
                     borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
                     semanticLabel: 'Begin using SAFENAV CAVITE',

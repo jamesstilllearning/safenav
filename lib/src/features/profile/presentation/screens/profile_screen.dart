@@ -13,7 +13,6 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/services/auth_service.dart';
-import '../../../../core/services/fcm_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../features/admin/data/repositories/alerts_repository.dart';
 import '../../../../features/emergency/data/models/emergency_contact.dart';
@@ -38,35 +37,50 @@ import '../../../../shared/models/user_preferences.dart'
         PrivacyLevel;
 import '../../../../shared/widgets/widgets.dart';
 
-/// Profile screen - 5th tab in bottom navigation
+/// Profile screen - 5th tab in bottom navigation.
+///
+/// Follows the Figma Profile design as the visual source of truth: name card,
+/// QUICK SETTINGS (theme + language), APP and ACCOUNT groups, version footer.
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
+  // Figma horizontal insets per section (left, right). The reference frame uses
+  // slightly different card widths for each group; change here to unify them.
+  static const double _quickLeft = 16, _quickRight = 16;
+  static const double _appLeft = 22, _appRight = 20;
+  static const double _accountLeft = 19, _accountRight = 22;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final palette = _ProfilePalette.of(context);
     final user = ref.watch(currentUserProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Profile'),
-        centerTitle: false,
-        elevation: 0,
-        backgroundColor: colorScheme.surface,
-        foregroundColor: colorScheme.onSurface,
-        surfaceTintColor: Colors.transparent,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings),
-            onPressed: () => context.push(AppRoutes.settings),
-            tooltip: 'Settings',
-          ),
-        ],
-      ),
+      backgroundColor: palette.background,
       body: SafeArea(
-        child: user != null
-            ? _buildAuthenticatedProfile(context, ref, user)
-            : _buildNoUserProfile(context),
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+              child: Text(
+                'Profile',
+                style: TextStyle(
+                  fontSize: 24,
+                  height: 1.2,
+                  fontWeight: FontWeight.w700,
+                  color: palette.textPrimary,
+                ),
+              ),
+            ),
+            Expanded(
+              child: user != null
+                  ? _buildAuthenticatedProfile(context, ref, user)
+                  : _buildNoUserProfile(context),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -122,550 +136,295 @@ class ProfileScreen extends ConsumerWidget {
     WidgetRef ref,
     User user,
   ) {
+    final palette = _ProfilePalette.of(context);
+    final preferencesAsync = ref.watch(userPreferencesProvider(user.id));
+    final languageLabel = preferencesAsync.when(
+      data: (prefs) => prefs.language.displayName,
+      loading: () => '',
+      error: (_, __) => 'English',
+    );
+
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.only(top: 57, bottom: 24),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Profile header
-          _buildProfileHeader(context, ref, user),
+          _buildProfileHeader(context, user),
+          const SizedBox(height: 44),
 
-          const SizedBox(height: 24),
-
-          // Quick stats
-          _buildQuickStats(context, ref, user),
-
-          const SizedBox(height: 24),
-
-          // Account section
-          SectionHeader(
-            title: 'Account',
-            icon: Icons.person_outline,
-            style: SectionHeaderStyle.standard,
+          // QUICK SETTINGS
+          _buildSection(
+            context,
+            title: 'QUICK SETTINGS',
+            left: _quickLeft,
+            right: _quickRight,
+            children: [
+              _ProfileRow(
+                icon: Icons.contrast,
+                label: 'Theme',
+                minHeight: 48,
+                showChevron: false,
+                trailing: _ThemeSegmented(userId: user.id),
+              ),
+              _ProfileRow(
+                icon: Icons.language,
+                label: 'Language',
+                trailing: Text(
+                  languageLabel,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textMuted,
+                  ),
+                ),
+                onTap: () => _navigateToLanguage(context),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          _buildAccountSection(context, ref, user),
+          const SizedBox(height: 18),
 
-          const SizedBox(height: 24),
-
-          // Safety & Emergency section
-          SectionHeader(
-            title: 'Safety & Emergency',
-            icon: Icons.shield_outlined,
-            style: SectionHeaderStyle.standard,
+          // APP
+          _buildSection(
+            context,
+            title: 'APP',
+            left: _appLeft,
+            right: _appRight,
+            children: [
+              _ProfileRow(
+                icon: Icons.tune,
+                label: 'Preferences',
+                onTap: () => _navigateToPreferences(context),
+              ),
+              _ProfileRow(
+                icon: Icons.favorite_border,
+                label: 'Support',
+                onTap: () => _navigateToHelp(context),
+              ),
+              _ProfileRow(
+                icon: Icons.handshake_outlined,
+                label: 'Partner with SAFENAV',
+                labelWidget: const _BrandedLabel(prefix: 'Partner with'),
+                onTap: () => _partnerWithSafenav(context),
+              ),
+              _ProfileRow(
+                icon: Icons.star_border,
+                label: 'Rate SAFENAV',
+                labelWidget: const _BrandedLabel(prefix: 'Rate'),
+                onTap: () => _rateApp(context),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          _buildSafetySection(context, ref, user),
+          const SizedBox(height: 23),
 
-          const SizedBox(height: 24),
-
-          // Preferences section
-          SectionHeader(
-            title: 'Preferences',
-            icon: Icons.tune,
-            style: SectionHeaderStyle.standard,
+          // ACCOUNT
+          _buildSection(
+            context,
+            title: 'ACCOUNT',
+            left: _accountLeft,
+            right: _accountRight,
+            children: [
+              _ProfileRow(
+                icon: Icons.shield_outlined,
+                label: 'Privacy & Legal',
+                onTap: () => _showPrivacyLegalSheet(context),
+              ),
+              _ProfileRow(
+                icon: Icons.info_outline,
+                label: 'About',
+                onTap: () => _showVersionInfo(context),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          _buildPreferencesSection(context, ref, user),
+          const SizedBox(height: 44),
 
-          const SizedBox(height: 24),
-
-          // About section
-          SectionHeader(
-            title: 'About',
-            icon: Icons.info_outline,
-            style: SectionHeaderStyle.standard,
+          // Version footer
+          Center(
+            child: Text(
+              'Safenav 1.0.0',
+              style: TextStyle(
+                fontSize: 10,
+                height: 1.2,
+                fontWeight: FontWeight.w700,
+                color: palette.textSecondary,
+              ),
+            ),
           ),
-          const SizedBox(height: 12),
-          _buildAboutSection(context, ref, user),
-
-          const SizedBox(height: 24),
-
-          const SizedBox(height: 32),
         ],
       ),
     );
   }
 
-  // _buildErrorState removed - authentication no longer needed
+  /// Name card: grey avatar, green name, "edit your name" link.
+  Widget _buildProfileHeader(BuildContext context, User user) {
+    final palette = _ProfilePalette.of(context);
+    final photoUrl = user.photoUrl;
+    final hasPhoto = photoUrl != null && photoUrl.isNotEmpty;
 
-  Widget _buildProfileHeader(BuildContext context, WidgetRef ref, User user) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return AppElevatedCard(
-      padding: const EdgeInsets.all(24),
-      elevation: 2,
-      child: Column(
-        children: [
-          // Avatar with edit button
-          Stack(
-            children: [
-              AppAvatar(
-                name: user.displayName,
-                imageUrl: user.photoUrl,
-                radius: 56,
-              ),
-              Positioned(
-                bottom: 0,
-                right: 0,
-                child: Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: user.isActive ? colorScheme.secondary : colorScheme.outline,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: colorScheme.surface, width: 3),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Material(
+        color: palette.card,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: palette.cardBorder),
+        ),
+        child: InkWell(
+          onTap: () => _navigateToEditProfile(context),
+          child: Semantics(
+            button: true,
+            label: 'Edit your name',
+            child: Container(
+              height: 80,
+              padding: const EdgeInsets.fromLTRB(26, 0, 16, 0),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 23,
+                    backgroundColor: palette.avatar,
+                    backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
                   ),
-                ),
-              ),
-              Positioned(
-                bottom: 0,
-                left: 0,
-                child: InkWell(
-                  onTap: () => _navigateToEditProfile(context),
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: colorScheme.primary,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: colorScheme.surface, width: 3),
-                      boxShadow: [
-                        BoxShadow(
-                          color: colorScheme.onSurface.withValues(alpha: 0.2),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
+                  const SizedBox(width: 20),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 28,
+                            height: 1.2,
+                            fontWeight: FontWeight.w700,
+                            color: palette.name,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.edit_outlined,
+                              size: 12,
+                              color: palette.textPrimary,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'edit your name',
+                              style: TextStyle(
+                                fontSize: 9,
+                                height: 1.2,
+                                fontWeight: FontWeight.w700,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                    child: Icon(
-                      Icons.camera_alt,
-                      color: colorScheme.onPrimary,
-                      size: 16,
-                    ),
                   ),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 16),
-
-          // Name and role
-          Text(
-            user.displayName,
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-            textAlign: TextAlign.center,
-          ),
-
-          const SizedBox(height: 4),
-
-          // Role badge
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: _getRoleColor(
-                user.role,
-                colorScheme,
-              ).withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: _getRoleColor(
-                  user.role,
-                  colorScheme,
-                ).withValues(alpha: 0.5),
-              ),
-            ),
-            child: Text(
-              user.role.displayName,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: _getRoleColor(user.role, colorScheme),
-                fontWeight: FontWeight.w600,
+                ],
               ),
             ),
           ),
-
-          const SizedBox(height: 8),
-
-          // Email
-          Text(
-            user.email,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-
-          // ID Number
-          if (user.idNumber != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              user.idNumber!,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                fontFamily: 'RobotoMono',
-              ),
-            ),
-          ],
-
-          // Last login & account creation
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (user.lastLoginAt != null) ...[
-                _buildInfoChip(
-                  context,
-                  Icons.access_time,
-                  'Last login',
-                  _formatRelativeTime(user.lastLoginAt!),
-                ),
-                const SizedBox(width: 12),
-              ],
-              _buildInfoChip(
-                context,
-                Icons.calendar_today,
-                'Member since',
-                _formatDate(user.createdAt),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 16),
-
-          // Edit profile button
-          AppOutlinedButton(
-            onPressed: () => _navigateToEditProfile(context),
-            label: 'Edit Profile',
-            icon: Icons.edit,
-            iconPosition: IconPosition.leading,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoChip(
-    BuildContext context,
-    IconData icon,
-    String label,
-    String value,
-  ) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, size: 16, color: colorScheme.onSurfaceVariant),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-          Text(
-            value,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildQuickStats(BuildContext context, WidgetRef ref, User user) {
-    final colorScheme = Theme.of(context).colorScheme;
-    // Watch providers for real-time stats
-    final placesVisitedAsync = ref.watch(placesVisitedCountProvider(user.id));
-    final routesTakenAsync = ref.watch(routesTakenCountProvider(user.id));
-    final alertsReceivedAsync = ref.watch(alertsReceivedCountProvider(user.id));
-    final safetyScoreAsync = ref.watch(userSafetyScoreProvider(user.id));
-
-    final stats = [
-      _StatItem(
-        icon: Icons.map,
-        label: 'Places Visited',
-        valueAsync: placesVisitedAsync,
-        color: colorScheme.primary,
-        onTap: () => context.push('${AppRoutes.activityHistory}?tab=1'),
-      ),
-      _StatItem(
-        icon: Icons.route,
-        label: 'Routes Taken',
-        valueAsync: routesTakenAsync,
-        color: colorScheme.secondary,
-        onTap: () => context.push('${AppRoutes.activityHistory}?tab=2'),
-      ),
-      _StatItem(
-        icon: Icons.notifications,
-        label: 'Alerts Received',
-        valueAsync: alertsReceivedAsync,
-        color: colorScheme.tertiary,
-        onTap: () => context.push(AppRoutes.alerts),
-      ),
-      _StatItem(
-        icon: Icons.emergency,
-        label: 'Safety Score',
-        valueAsync: safetyScoreAsync,
-        color: colorScheme.error,
-        onTap: () => context.push('${AppRoutes.activityHistory}?tab=3'),
-      ),
-    ];
-
-    return Row(
-      children: stats
-          .map((stat) => Expanded(child: _StatCard(stat: stat)))
-          .toList(),
-    );
-  }
-
-  Widget _buildAccountSection(BuildContext context, WidgetRef ref, User user) {
-    final items = [
-      _SettingsItem(
-        icon: Icons.badge,
-        title: 'My ID',
-        subtitle: user.idNumber ?? 'Not set',
-        onTap: () => _navigateToIdCard(context),
-      ),
-      _SettingsItem(
-        icon: Icons.security,
-        title: 'Security & Login',
-        subtitle: 'Password, 2FA, active sessions',
-        onTap: () => _navigateToSecurity(context),
-      ),
-    ];
-
-    return Column(
-      children: items.map((item) => _SettingsTile(item: item)).toList(),
-    );
-  }
-
-  Widget _buildSafetySection(BuildContext context, WidgetRef ref, User user) {
-    final colorScheme = Theme.of(context).colorScheme;
-    // Watch location sharing preference
-    final locationSharingAsync = ref.watch(locationSharingProvider(user.id));
-
-    final items = [
-      _SettingsItem(
-        icon: Icons.contacts,
-        title: 'Emergency Contacts',
-        subtitle: 'Manage ICE contacts',
-        onTap: () => _navigateToEmergencyContacts(context),
-      ),
-      _SettingsItem(
-        icon: Icons.medical_information,
-        title: 'Medical Information',
-        subtitle: 'Allergies, conditions, medications, blood type',
-        onTap: () => _navigateToMedicalInfo(context),
-      ),
-      _SettingsItem(
-        icon: Icons.location_on,
-        title: 'Location Sharing',
-        subtitle: 'Share location with emergency contacts',
-        trailing: locationSharingAsync.when(
-          data: (enabled) => Switch(
-            value: enabled,
-            onChanged: (value) =>
-                _toggleLocationSharing(context, ref, user.id, value),
-            activeThumbColor: Theme.of(context).colorScheme.primary,
-          ),
-          loading: () => const SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-          error: (_, __) =>
-              Icon(Icons.error, color: colorScheme.error, size: 20),
         ),
       ),
-      _SettingsItem(
-        icon: Icons.warning,
-        title: 'Safety Check-ins',
-        subtitle: 'Schedule, history, and contacts',
-        onTap: () => _navigateToSafetyCheckins(context),
-      ),
-    ];
-
-    return Column(
-      children: items.map((item) => _SettingsTile(item: item)).toList(),
     );
   }
 
-  Widget _buildPreferencesSection(
-    BuildContext context,
-    WidgetRef ref,
-    User user,
-  ) {
-    // Watch user preferences for real-time sync
-    final preferencesAsync = ref.watch(userPreferencesProvider(user.id));
+  /// Section label + rounded white card with dividers between rows.
+  Widget _buildSection(
+    BuildContext context, {
+    required String title,
+    required double left,
+    required double right,
+    required List<Widget> children,
+  }) {
+    final palette = _ProfilePalette.of(context);
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SettingsItem(
-          icon: Icons.language,
-          title: 'Language',
-          subtitle: preferencesAsync.when(
-            data: (prefs) => prefs.language.displayName,
-            loading: () => 'Loading...',
-            error: (_, __) => 'English',
+        Padding(
+          padding: EdgeInsets.only(left: left + 2),
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 10,
+              height: 1.2,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+              color: palette.textSecondary,
+            ),
           ),
-          onTap: () => _navigateToLanguage(context),
         ),
-        _SettingsItem(
-          icon: Icons.dark_mode,
-          title: 'Theme',
-          subtitle: preferencesAsync.when(
-            data: (prefs) => prefs.theme.displayName,
-            loading: () => 'Loading...',
-            error: (_, __) => 'System default',
-          ),
-          trailing: _ThemeSelector(userId: user.id),
-          onTap: () => _navigateToTheme(context),
+        const SizedBox(height: 9),
+        Padding(
+          padding: EdgeInsets.fromLTRB(left, 0, right, 0),
+          child: _ProfileCard(children: children),
         ),
-        _SettingsItem(
-          icon: Icons.notifications,
-          title: 'Notifications',
-          subtitle: 'Push, email, SMS preferences',
-          onTap: () => _navigateToNotifications(context),
-        ),
-        _SettingsItem(
-          icon: Icons.map,
-          title: 'Map Preferences',
-          subtitle: 'Default view, units, layers',
-          onTap: () => _navigateToMapPrefs(context),
-        ),
-        _SettingsItem(
-          icon: Icons.accessibility,
-          title: 'Accessibility',
-          subtitle: 'Text size, contrast, screen reader',
-          onTap: () => _navigateToAccessibility(context),
-        ),
-      ].map((item) => _SettingsTile(item: item)).toList(),
+      ],
     );
   }
 
-  Widget _buildAboutSection(BuildContext context, WidgetRef ref, User user) {
-    return Column(
-      children: [
-        _SettingsItem(
-          icon: Icons.article,
-          title: 'Terms of Service',
-          subtitle: 'Read our terms and conditions',
-          onTap: () => _openUrl(context, 'https://safenav.example.com/terms'),
-        ),
-        _SettingsItem(
-          icon: Icons.privacy_tip,
-          title: 'Privacy Policy',
-          subtitle: 'How we protect your data',
-          onTap: () => _openUrl(context, 'https://safenav.example.com/privacy'),
-        ),
-        _SettingsItem(
-          icon: Icons.help,
-          title: 'Help & Support',
-          subtitle: 'FAQ, contact support, tutorials',
-          onTap: () => _navigateToHelp(context),
-        ),
-        _SettingsItem(
-          icon: Icons.star,
-          title: 'Rate App',
-          subtitle: 'Share your experience',
-          onTap: () => _rateApp(context),
-        ),
-        _SettingsItem(
-          icon: Icons.info,
-          title: 'App Version',
-          subtitle: '1.0.0 (build 1)',
-          onTap: () => _showVersionInfo(context),
-        ),
-      ].map((item) => _SettingsTile(item: item)).toList(),
-    );
-  }
-
-  Color _getRoleColor(UserRole role, ColorScheme colorScheme) {
-    switch (role) {
-      case UserRole.admin:
-        return colorScheme.primary;
-      case UserRole.security:
-        return colorScheme.error;
-      case UserRole.faculty:
-        return colorScheme.secondary;
-      case UserRole.student:
-        return colorScheme.tertiary;
-    }
-  }
-
-  String _formatRelativeTime(DateTime dateTime) {
-    final now = DateTime.now();
-    final difference = now.difference(dateTime);
-
-    if (difference.inMinutes < 1) {
-      return 'Just now';
-    } else if (difference.inHours < 1) {
-      return '${difference.inMinutes}m ago';
-    } else if (difference.inDays < 1) {
-      return '${difference.inHours}h ago';
-    } else if (difference.inDays < 7) {
-      return '${difference.inDays}d ago';
-    } else {
-      return '${dateTime.day}/${dateTime.month}/${dateTime.year}';
-    }
-  }
-
-  String _formatDate(DateTime dateTime) {
-    return '${dateTime.day}/${dateTime.month}/${dateTime.year}';
-  }
-
-  // Navigation methods
+  // Navigation / actions
   void _navigateToEditProfile(BuildContext context) {
     context.push(AppRoutes.editProfile);
-  }
-
-  void _navigateToIdCard(BuildContext context) {
-    context.push(AppRoutes.digitalIdCard);
-  }
-
-  void _navigateToSecurity(BuildContext context) {
-    context.push(AppRoutes.securitySettings);
   }
 
   void _navigateToLanguage(BuildContext context) {
     context.push(AppRoutes.languagePreferences);
   }
 
-  void _navigateToTheme(BuildContext context) {
-    context.push(AppRoutes.themePreferences);
+  /// Opens the Settings hub, which keeps every existing preference screen
+  /// (notifications, map, accessibility, security, emergency contacts, ...)
+  /// reachable now that they are no longer listed on the Profile screen.
+  void _navigateToPreferences(BuildContext context) {
+    context.push(AppRoutes.settings);
   }
 
-  void _navigateToNotifications(BuildContext context) {
-    context.push(AppRoutes.notificationPreferences);
+  void _navigateToHelp(BuildContext context) {
+    context.push('/help');
   }
 
-  void _navigateToMapPrefs(BuildContext context) {
-    context.push(AppRoutes.mapPreferences);
+  void _partnerWithSafenav(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Partnership inquiries are coming soon'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
-  void _navigateToAccessibility(BuildContext context) {
-    context.push(AppRoutes.accessibilityPreferences);
-  }
-
-  void _navigateToEmergencyContacts(BuildContext context) {
-    context.push(AppRoutes.emergencyContacts);
-  }
-
-  void _navigateToMedicalInfo(BuildContext context) {
-    context.push(AppRoutes.medicalInfo);
-  }
-
-  void _navigateToSafetyCheckins(BuildContext context) {
-    context.push(AppRoutes.safetyCheckins);
+  void _showPrivacyLegalSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.article_outlined),
+              title: const Text('Terms of Service'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _openUrl(context, 'https://safenav.example.com/terms');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.privacy_tip_outlined),
+              title: const Text('Privacy Policy'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _openUrl(context, 'https://safenav.example.com/privacy');
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _openUrl(BuildContext context, String url) {
@@ -675,10 +434,6 @@ class ProfileScreen extends ConsumerWidget {
         behavior: SnackBarBehavior.floating,
       ),
     );
-  }
-
-  void _navigateToHelp(BuildContext context) {
-    context.push('/help');
   }
 
   void _rateApp(BuildContext context) {
@@ -695,98 +450,16 @@ class ProfileScreen extends ConsumerWidget {
       context: context,
       applicationName: 'SAFENAV CAVITE',
       applicationVersion: '1.0.0',
-      applicationIcon: Icon(Icons.map, size: 48, color: Theme.of(context).colorScheme.primary),
+      applicationIcon: Icon(
+        Icons.map,
+        size: 48,
+        color: Theme.of(context).colorScheme.primary,
+      ),
       children: [
         const Text('Campus Navigation & Emergency Evacuation'),
         const SizedBox(height: 16),
         const Text('© 2024 SAFENAV CAVITE. All rights reserved.'),
       ],
-    );
-  }
-
-  void _toggleLocationSharing(
-    BuildContext context,
-    WidgetRef ref,
-    String userId,
-    bool enabled,
-  ) async {
-    final emergencyContactsRepo = ref.read(emergencyContactsRepositoryProvider);
-    final prefsResult = await emergencyContactsRepo.getPreferences(userId);
-
-    if (!context.mounted) return;
-
-    if (prefsResult.isFailure) {
-      _showErrorSnackBar(
-        context,
-        'Failed to update: ${prefsResult.failure.message}',
-      );
-      return;
-    }
-
-    final currentPrefs = prefsResult.value;
-    final updatedPrefs = EmergencyPreferences(
-      userId: currentPrefs.userId,
-      shareLocationWithContacts: enabled,
-      shareLocationWithResponders: currentPrefs.shareLocationWithResponders,
-      autoCallEmergency: currentPrefs.autoCallEmergency,
-      autoCallDelaySeconds: currentPrefs.autoCallDelaySeconds,
-      sendPeriodicUpdates: currentPrefs.sendPeriodicUpdates,
-      updateIntervalSeconds: currentPrefs.updateIntervalSeconds,
-      vibrateOnEmergency: currentPrefs.vibrateOnEmergency,
-      flashScreenOnEmergency: currentPrefs.flashScreenOnEmergency,
-      playSirenSound: currentPrefs.playSirenSound,
-      alertLevel: currentPrefs.alertLevel,
-      blockedAlertTypes: currentPrefs.blockedAlertTypes,
-      customSettings: currentPrefs.customSettings,
-      createdAt: currentPrefs.createdAt,
-      updatedAt: DateTime.now(),
-    );
-
-    final saveResult = await emergencyContactsRepo.savePreferences(
-      updatedPrefs,
-    );
-
-    if (context.mounted) {
-      if (saveResult.isSuccess) {
-        // Subscribe/unsubscribe from FCM topic
-        final fcmService = FCMService.instance;
-        if (enabled) {
-          await fcmService.subscribeToTopic('location_sharing_$userId');
-        } else {
-          await fcmService.unsubscribeFromTopic('location_sharing_$userId');
-        }
-        if (!context.mounted) return;
-        _showSuccessSnackBar(
-          context,
-          enabled ? 'Location sharing enabled' : 'Location sharing disabled',
-        );
-        ref.invalidate(locationSharingProvider(userId));
-      } else {
-        _showErrorSnackBar(
-          context,
-          'Failed to update: ${saveResult.failure.message}',
-        );
-      }
-    }
-  }
-
-  void _showErrorSnackBar(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: Theme.of(context).colorScheme.error,
-      ),
-    );
-  }
-
-  void _showSuccessSnackBar(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: Theme.of(context).colorScheme.secondary,
-      ),
     );
   }
 }
@@ -883,92 +556,6 @@ final userPreferencesProvider = StreamProvider.family<UserPreferences, String>((
 });
 
 // ============================================================================
-// Stat Item & Card
-// ============================================================================
-
-class _StatItem {
-  final IconData icon;
-  final String label;
-  final AsyncValue<dynamic> valueAsync;
-  final Color color;
-  final VoidCallback? onTap;
-
-  const _StatItem({
-    required this.icon,
-    required this.label,
-    required this.valueAsync,
-    required this.color,
-    this.onTap,
-  });
-}
-
-class _StatCard extends ConsumerWidget {
-  const _StatCard({required this.stat});
-
-  final _StatItem stat;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: AppCard(
-        padding: const EdgeInsets.all(16),
-        onTap: stat.onTap,
-        child: Column(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: stat.color.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(stat.icon, color: stat.color, size: 20),
-            ),
-            const SizedBox(height: 8),
-            stat.valueAsync.when(
-              data: (value) => Text(
-                value.toString(),
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              loading: () => SizedBox(
-                width: 30,
-                height: 24,
-                child: Center(
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: stat.color,
-                  ),
-                ),
-              ),
-              error: (_, __) => Text(
-                '0',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              stat.label,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ============================================================================
 // Settings Item & Tile
 // ============================================================================
 
@@ -1058,80 +645,352 @@ class _SettingsTile extends StatelessWidget {
 }
 
 // ============================================================================
-// Theme Selector
+// Profile design system (Figma): palette, card, row, branded label, theme
+// segmented control
 // ============================================================================
 
-class _ThemeSelector extends ConsumerWidget {
-  const _ThemeSelector({required this.userId});
+/// Figma colors for light mode. In dark mode the palette derives from the
+/// active [ColorScheme] so the screen stays readable when Dark is selected.
+class _ProfilePalette {
+  const _ProfilePalette({
+    required this.background,
+    required this.card,
+    required this.cardBorder,
+    required this.divider,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textMuted,
+    required this.accent,
+    required this.name,
+    required this.avatar,
+    required this.trackFill,
+    required this.trackBorder,
+    required this.pill,
+    required this.chevron,
+    required this.shadow,
+  });
+
+  final Color background;
+  final Color card;
+  final Color cardBorder;
+  final Color divider;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textMuted;
+  final Color accent;
+  final Color name;
+  final Color avatar;
+  final Color trackFill;
+  final Color trackBorder;
+  final Color pill;
+  final Color chevron;
+  final Color shadow;
+
+  static _ProfilePalette of(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    if (theme.brightness == Brightness.dark) {
+      return _ProfilePalette(
+        background: scheme.surface,
+        card: scheme.surfaceContainerHigh,
+        cardBorder: scheme.outlineVariant,
+        divider: scheme.outlineVariant.withValues(alpha: 0.5),
+        textPrimary: scheme.onSurface,
+        textSecondary: scheme.onSurfaceVariant,
+        textMuted: scheme.onSurfaceVariant,
+        accent: scheme.primary,
+        name: scheme.primary,
+        avatar: scheme.surfaceContainerHighest,
+        trackFill: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        trackBorder: scheme.outlineVariant,
+        pill: scheme.surfaceContainerHighest,
+        chevron: scheme.onSurfaceVariant,
+        shadow: const Color(0x33000000),
+      );
+    }
+
+    return const _ProfilePalette(
+      background: Color(0xFFF5F6F8),
+      card: Colors.white,
+      cardBorder: Color(0xFFB7CBCB),
+      divider: Color(0xFFEDEEF0),
+      textPrimary: Color(0xFF1F1F1F),
+      textSecondary: Color(0xFF555555),
+      textMuted: Color(0xFF6B6B6B),
+      accent: Color(0xFF0B6B2E),
+      name: Color(0xFF0B9B0B),
+      avatar: Color(0xFFD9D9D9),
+      trackFill: Color(0xFFF1F2F4),
+      trackBorder: Color(0xFFE4E6E9),
+      pill: Colors.white,
+      chevron: Color(0xFF6B6B6B),
+      shadow: Color(0x14000000),
+    );
+  }
+}
+
+/// White rounded card with soft shadow; inserts dividers between rows.
+class _ProfileCard extends StatelessWidget {
+  const _ProfileCard({required this.children});
+
+  final List<Widget> children;
+
+  /// Divider starts under the label text (icon 20 + paddings).
+  static const double _dividerIndent = 52;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _ProfilePalette.of(context);
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) {
+        rows.add(
+          Divider(
+            height: 1,
+            thickness: 1,
+            indent: _dividerIndent,
+            color: palette.divider,
+          ),
+        );
+      }
+      rows.add(children[i]);
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.card,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: palette.shadow,
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Material(
+          color: Colors.transparent,
+          child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+        ),
+      ),
+    );
+  }
+}
+
+/// One settings row: green outline icon, label, optional trailing, chevron.
+class _ProfileRow extends StatelessWidget {
+  const _ProfileRow({
+    required this.icon,
+    required this.label,
+    this.labelWidget,
+    this.trailing,
+    this.onTap,
+    this.showChevron = true,
+    this.minHeight = 46,
+  });
+
+  final IconData icon;
+  final String label;
+
+  /// Replaces the plain [label] text (used for the SAFENAV brand rows). The
+  /// plain [label] is still used as the accessibility label.
+  final Widget? labelWidget;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final bool showChevron;
+  final double minHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _ProfilePalette.of(context);
+
+    final content = Container(
+      constraints: BoxConstraints(minHeight: minHeight),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: palette.accent),
+          const SizedBox(width: 12),
+          Expanded(
+            child:
+                labelWidget ??
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textPrimary,
+                  ),
+                ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+          if (showChevron && onTap != null) ...[
+            const SizedBox(width: 6),
+            Icon(Icons.chevron_right, size: 22, color: palette.chevron),
+          ],
+        ],
+      ),
+    );
+
+    if (onTap == null) return content;
+
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: InkWell(onTap: onTap, child: content),
+    );
+  }
+}
+
+/// "Partner with SAFENAV" / "Rate SAFENAV": regular prefix + bold brand mark.
+class _BrandedLabel extends StatelessWidget {
+  const _BrandedLabel({required this.prefix});
+
+  final String prefix;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _ProfilePalette.of(context);
+
+    return Row(
+      children: [
+        Flexible(
+          child: Text(
+            prefix,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: palette.textPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          'SAFENAV',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.3,
+            color: palette.textPrimary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Auto | Light | Dark segmented control, bound to the saved theme preference.
+class _ThemeSegmented extends ConsumerWidget {
+  const _ThemeSegmented({required this.userId});
 
   final String userId;
 
+  static const _options = <(ThemeModePreference, String)>[
+    (ThemeModePreference.system, 'Auto'),
+    (ThemeModePreference.light, 'Light'),
+    (ThemeModePreference.dark, 'Dark'),
+  ];
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final preferencesAsync = ref.watch(userPreferencesProvider(userId));
+    final palette = _ProfilePalette.of(context);
+    final selected = ref
+        .watch(userPreferencesProvider(userId))
+        .when<ThemeModePreference?>(
+          data: (prefs) => prefs.theme,
+          loading: () => null,
+          error: (_, __) => null,
+        );
 
-    return preferencesAsync.when(
-      data: (prefs) => PopupMenuButton<ThemeModePreference>(
-        initialValue: prefs.theme,
-        icon: Icon(
-          _getThemeIcon(prefs.theme),
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        itemBuilder: (context) => [
-          const PopupMenuItem(
-            value: ThemeModePreference.light,
-            child: Row(
-              children: [
-                Icon(Icons.light_mode, size: 20),
-                SizedBox(width: 12),
-                Text('Light'),
-              ],
+    return Container(
+      width: 131,
+      height: 35,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: palette.trackFill,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: palette.trackBorder),
+      ),
+      child: Row(
+        children: [
+          for (final option in _options)
+            Expanded(
+              child: _ThemeSegment(
+                label: option.$2,
+                selected: selected == option.$1,
+                onTap: () async {
+                  final repository = ref.read(
+                    userPreferencesRepositoryProvider,
+                  );
+                  await repository.updateTheme(userId, option.$1);
+                },
+              ),
             ),
-          ),
-          const PopupMenuItem(
-            value: ThemeModePreference.dark,
-            child: Row(
-              children: [
-                Icon(Icons.dark_mode, size: 20),
-                SizedBox(width: 12),
-                Text('Dark'),
-              ],
-            ),
-          ),
-          const PopupMenuItem(
-            value: ThemeModePreference.system,
-            child: Row(
-              children: [
-                Icon(Icons.brightness_auto, size: 20),
-                SizedBox(width: 12),
-                Text('System'),
-              ],
-            ),
-          ),
         ],
-        onSelected: (mode) async {
-          final repository = ref.read(userPreferencesRepositoryProvider);
-          await repository.updateTheme(userId, mode);
-        },
       ),
-      loading: () => const SizedBox(
-        width: 24,
-        height: 24,
-        child: CircularProgressIndicator(strokeWidth: 2),
-      ),
-      error: (_, __) => const SizedBox.shrink(),
     );
   }
+}
 
-  IconData _getThemeIcon(ThemeModePreference theme) {
-    switch (theme) {
-      case ThemeModePreference.light:
-        return Icons.light_mode;
-      case ThemeModePreference.dark:
-        return Icons.dark_mode;
-      case ThemeModePreference.system:
-        return Icons.brightness_auto;
-    }
+class _ThemeSegment extends StatelessWidget {
+  const _ThemeSegment({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _ProfilePalette.of(context);
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label theme',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? palette.pill : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: palette.shadow,
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? palette.textPrimary : palette.textMuted,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

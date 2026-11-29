@@ -226,6 +226,14 @@ final isReroutingProvider = StateProvider<bool>((ref) => false);
 /// Saved routes history
 final savedRoutesProvider = StateProvider<List<SavedRoute>>((ref) => []);
 
+/// Navigation preferences (accessible route, avoid stairs, etc.)
+///
+/// Backed by the real [NavigationPreferences] model. Note: the route
+/// computation service (`NavigationService.computeRoute`) does not yet
+/// consume `accessibleRoute`/`avoidStairs`, so toggling this stores the
+/// preference without changing the computed route. See Phase 2 report.
+final navigationPreferencesProvider = StateProvider<NavigationPreferences>((ref) => NavigationPreferences());
+
 // Destination search provider
 final searchQueryProvider = StateProvider<String>((ref) => '');
 
