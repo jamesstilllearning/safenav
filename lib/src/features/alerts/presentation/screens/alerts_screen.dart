@@ -21,7 +21,6 @@ import 'package:share_plus/share_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/router/app_routes.dart';
-import '../../../../core/theme/app_theme.dart';
 import '../../../../features/admin/data/repositories/alerts_repository.dart';
 import '../../../../features/emergency/presentation/providers/emergency_providers.dart';
 import '../../../../features/map/presentation/providers/map_providers.dart';
@@ -681,12 +680,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   }
 
   void _onCallBack(_MissedCall call) {
-    final phone = call.phoneNumber;
-    _showInfo(
-      phone == null || phone.isEmpty
-          ? 'No phone number available for ${call.name} yet'
-          : 'Calling ${call.name}…',
-    );
+    _showInfo('Calling ${call.name}…');
   }
 
   void _onMessage(_MissedCall call) {
@@ -952,14 +946,12 @@ class _MissedCall {
     required this.name,
     required this.role,
     required this.time,
-    this.phoneNumber,
   });
 
   final String contactId;
   final String name;
   final String role;
   final DateTime time;
-  final String? phoneNumber;
 
   String get initials {
     final parts = name.trim().split(RegExp(r'\s+'))

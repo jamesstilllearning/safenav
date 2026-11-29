@@ -22,19 +22,6 @@ import '../../../../features/profile/data/repositories/user_activity_repository.
 import '../../../../features/profile/data/repositories/user_preferences_repository.dart';
 import '../../../../shared/models/alert.dart';
 import '../../../../shared/models/user.dart';
-// Hide conflicting types from shared models - use repository models instead
-import '../../../../shared/models/user_preferences.dart'
-    hide
-        ThemeMode,
-        NotificationPreferences,
-        MapPreferences,
-        PrivacyPreferences,
-        UserPreferences,
-        MapStyle,
-        DistanceUnit,
-        NavigationVoice,
-        EmergencyAlertLevel,
-        PrivacyLevel;
 import '../../../../shared/widgets/widgets.dart';
 
 /// Profile screen - 5th tab in bottom navigation.
