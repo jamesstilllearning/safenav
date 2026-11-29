@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../data/models/emergency_report.dart';
+import '../../data/models/campus_service_contact.dart';
 import '../../data/repositories/emergency_repository.dart';
 import '../../../../shared/models/user.dart';
 import '../../../../core/services/location_service.dart';
@@ -71,6 +72,25 @@ final campusEmergencyContactsProvider = FutureProvider<List<CampusEmergencyConta
 final campusEmergencyContactsStreamProvider = StreamProvider<List<CampusEmergencyContact>>((ref) {
   final repository = ref.watch(emergencyRepositoryProvider);
   return repository.watchCampusEmergencyContacts();
+});
+
+/// Future provider for campus service contacts from the `emergency_contacts` collection.
+final campusServiceContactsProvider = FutureProvider<List<CampusServiceContact>>((ref) async {
+  final repository = ref.watch(emergencyRepositoryProvider);
+  final result = await repository.getCampusServiceContacts();
+  return result.fold(
+    (failure) => [],
+    (contacts) => contacts,
+  );
+});
+
+/// Stream of campus service contacts from the `emergency_contacts` collection.
+///
+/// Emits real-time updates as Firestore documents change. Inactive contacts
+/// are excluded and results are sorted by `displayOrder`.
+final campusServiceContactsStreamProvider = StreamProvider<List<CampusServiceContact>>((ref) {
+  final repository = ref.watch(emergencyRepositoryProvider);
+  return repository.watchCampusServiceContacts();
 });
 
 /// Nearest assembly point provider

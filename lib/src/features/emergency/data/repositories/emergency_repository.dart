@@ -18,6 +18,7 @@ import '../../../../core/errors/result.dart';
 import '../../../../core/firebase/firebase_init.dart';
 import '../../../../core/services/location_service.dart';
 import '../../../../shared/models/evacuation_graph.dart';
+import '../models/campus_service_contact.dart';
 import '../models/emergency_report.dart';
 
 /// Emergency repository provider
@@ -29,6 +30,7 @@ class EmergencyCollections {
 
   static const String emergencyReports = 'emergency_reports';
   static const String campusEmergencyContacts = 'campus_emergency_contacts';
+  static const String serviceContacts = 'emergency_contacts';
   static const String assemblyPoints = 'assembly_points';
   static const String evacuationRoutes = 'evacuation_routes';
 }
@@ -420,9 +422,13 @@ class EmergencyRepository {
 
   // ==================== CAMPUS EMERGENCY CONTACTS ====================
 
-  /// Collection reference for campus emergency contacts
+  /// Collection reference for campus emergency contacts (legacy collection)
   fs.CollectionReference<Map<String, dynamic>> get _contactsCollection =>
       _firestore.collection(EmergencyCollections.campusEmergencyContacts);
+
+  /// Collection reference for campus service contacts (existing emergency_contacts collection)
+  fs.CollectionReference<Map<String, dynamic>> get _serviceContactsCollection =>
+      _firestore.collection(EmergencyCollections.serviceContacts);
 
   /// Gets all active campus emergency contacts
   Future<Result<List<CampusEmergencyContact>>> getCampusEmergencyContacts() async {
@@ -469,6 +475,57 @@ class EmergencyRepository {
               .map((doc) => CampusEmergencyContact.fromJson(doc.data()))
               .toList();
         });
+  }
+
+  // ==================== CAMPUS SERVICE CONTACTS (emergency_contacts) ====================
+
+  /// Gets all active campus service contacts from the `emergency_contacts` collection.
+  ///
+  /// Contacts are filtered to active only and sorted by `displayOrder` in Dart
+  /// (rather than Firestore) so no composite index is required and missing
+  /// `displayOrder` values default to 0 safely.
+  Future<Result<List<CampusServiceContact>>> getCampusServiceContacts() async {
+    try {
+      debugPrint('[EMERGENCY_REPO] getCampusServiceContacts: Fetching contacts from emergency_contacts');
+      final snapshot = await _serviceContactsCollection.get();
+
+      final contacts = snapshot.docs
+          .map((doc) => CampusServiceContact.fromDocument(doc.id, doc.data()))
+          .where((c) => c.isActive)
+          .toList()
+        ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+
+      debugPrint('[EMERGENCY_REPO] getCampusServiceContacts: Fetched ${contacts.length} active contacts');
+      return Success(contacts);
+    } on fs.FirebaseException catch (e) {
+      debugPrint('[EMERGENCY_REPO] getCampusServiceContacts: FirebaseException - ${e.code}: ${e.message}');
+      return FailureResult(FirestoreFailure(
+        message: _getFirestoreErrorMessage(e.code),
+        code: e.code,
+        details: {'originalCode': e.code},
+      ));
+    } catch (e) {
+      debugPrint('[EMERGENCY_REPO] getCampusServiceContacts: ERROR - $e');
+      return FailureResult(FirestoreFailure(
+        message: 'Failed to get campus service contacts',
+        code: 'GET_SERVICE_CONTACTS_FAILED',
+        details: {'error': e.toString()},
+      ));
+    }
+  }
+
+  /// Stream of active campus service contacts from the `emergency_contacts` collection.
+  ///
+  /// Emits updated lists whenever Firestore documents change. Filtering and
+  /// sorting are applied in Dart so malformed documents are skipped safely.
+  Stream<List<CampusServiceContact>> watchCampusServiceContacts() {
+    return _serviceContactsCollection.snapshots().map((snapshot) {
+      return snapshot.docs
+          .map((doc) => CampusServiceContact.fromDocument(doc.id, doc.data()))
+          .where((c) => c.isActive)
+          .toList()
+        ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    });
   }
 
   /// Creates a campus emergency contact (admin only)
