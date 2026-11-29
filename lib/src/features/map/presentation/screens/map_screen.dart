@@ -21,7 +21,6 @@ import '../../../navigation/presentation/providers/navigation_providers.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../navigation/presentation/providers/navigation_controller.dart';
 import '../providers/map_providers.dart';
-import '../widgets/campus_plan_reference_view.dart';
 import '../../../../shared/widgets/widgets.dart';
 import '../../../alerts/presentation/screens/alerts_screen.dart'
     show alertMapCenterProvider;
@@ -37,7 +36,6 @@ class MapScreen extends ConsumerStatefulWidget {
 class _MapScreenState extends ConsumerState<MapScreen> {
   final MapController _mapController = MapController();
   bool _hasCenteredOnAlert = false;
-  bool _showPlanReference = false;
 
   @override
   void initState() {
@@ -181,11 +179,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
 
     return Scaffold(
-      body: _showPlanReference
-          ? CampusPlanReferenceView(
-              onClose: () => setState(() => _showPlanReference = false),
-            )
-          : Stack(
+      body: Stack(
               children: [
                 // Map
                 FlutterMap(
@@ -280,21 +274,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   ],
                 ),
 
-                // Top Toolbar (header + actions)
-                _MapToolbar(
-                  onBuildingSearch: _showBuildingSelector,
-                  onOpenPlanReference: () =>
-                      setState(() => _showPlanReference = true),
-                  viewState: viewState,
+                // Top title bar (campus identity + map mode)
+                _MapTitleBar(onBuildingSearch: _showBuildingSelector),
+
+                // All map control buttons at bottom-right (Figma)
+                _MapControls(
                   onToggleIndoorMode: viewState.isIndoor
                       ? () => ref
                             .read(mapViewStateProvider.notifier)
                             .exitIndoorMode()
                       : null,
-                ),
-
-                // Right-edge controls: layers, zoom, compass (Figma)
-                _MapRightControls(
                   onToggleLayers: _showLayerOptions,
                   onZoomIn: () =>
                       ref.read(mapViewStateProvider.notifier).zoomIn(),
@@ -791,227 +780,79 @@ class _UserLocationLayer extends ConsumerWidget {
   }
 }
 
-/// Map toolbar at top
-class _MapToolbar extends ConsumerWidget {
+/// Top title bar showing the campus identity and the current map mode.
+class _MapTitleBar extends ConsumerWidget {
   final VoidCallback onBuildingSearch;
-  final VoidCallback onOpenPlanReference;
-  final MapViewState viewState;
-  final VoidCallback? onToggleIndoorMode;
 
-  const _MapToolbar({
-    required this.onBuildingSearch,
-    required this.onOpenPlanReference,
-    required this.viewState,
-    this.onToggleIndoorMode,
-  });
+  const _MapTitleBar({required this.onBuildingSearch});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final viewState = ref.watch(mapViewStateProvider);
     final colorScheme = Theme.of(context).colorScheme;
 
     return Positioned(
       top: MediaQuery.of(context).padding.top + 8,
       left: 16,
-      right: 16,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // App title with map type/mode indicator
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 300),
-              child: AppCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                elevation: 2,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: _getModeColor(colorScheme),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        _getModeIcon(),
-                        color: colorScheme.onPrimaryContainer,
-                        size: 18,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'EARIST CAVITE CAMPUS',
-                            style: Theme.of(context).textTheme.titleSmall
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: colorScheme.onSurface,
-                                ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            _getModeSubtitle(),
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(color: colorScheme.onSurfaceVariant),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            // Building search button
-            _ToolbarButton(
-              icon: Icons.search_outlined,
-              onPressed: onBuildingSearch,
-              tooltip: 'Find Building',
-            ),
-            const SizedBox(width: 8),
-            _ToolbarButton(
-              icon: Icons.map_outlined,
-              onPressed: onOpenPlanReference,
-              tooltip: 'Master Site Plan Reference',
-            ),
-            const SizedBox(width: 8),
-            // Indoor/Outdoor toggle
-            if (onToggleIndoorMode != null) ...[
-              const SizedBox(width: 8),
-              _ToolbarButton(
-                icon: Icons.exit_to_app_outlined,
-                onPressed: onToggleIndoorMode!,
-                tooltip: 'Exit Indoor View',
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Color _getModeColor(ColorScheme colorScheme) {
-    if (viewState.isIndoor) return colorScheme.primaryContainer;
-    return viewState.mapType == MapType.satellite
-        ? colorScheme.tertiaryContainer
-        : colorScheme.primaryContainer;
-  }
-
-  IconData _getModeIcon() {
-    if (viewState.isIndoor) return Icons.layers_outlined;
-    return viewState.mapType == MapType.satellite
-        ? Icons.satellite_outlined
-        : Icons.map_outlined;
-  }
-
-  String _getModeSubtitle() {
-    if (viewState.isIndoor) {
-      final buildingId = viewState.indoorBuildingId ?? '';
-      final floorId = viewState.indoorFloorId ?? '';
-      return 'Indoor: $buildingId > $floorId';
-    }
-    return viewState.mapType == MapType.satellite
-        ? 'Satellite View'
-        : 'Standard View';
-  }
-}
-
-/// Toolbar button
-class _ToolbarButton extends StatelessWidget {
-  final IconData icon;
-  final VoidCallback onPressed;
-  final String tooltip;
-
-  const _ToolbarButton({
-    required this.icon,
-    required this.onPressed,
-    required this.tooltip,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Tooltip(
-      message: tooltip,
-      child: AppIconButton(
-        icon: icon,
-        size: IconButtonSize.medium,
-        onPressed: onPressed,
-        backgroundColor: colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.9,
-        ),
-        foregroundColor: colorScheme.onSurface,
-      ),
-    );
-  }
-}
-
-/// Right-edge map controls: layers, zoom in/out, compass (Figma)
-class _MapRightControls extends ConsumerWidget {
-  final VoidCallback onToggleLayers;
-  final VoidCallback onZoomIn;
-  final VoidCallback onZoomOut;
-  final VoidCallback onCenterUser;
-
-  const _MapRightControls({
-    required this.onToggleLayers,
-    required this.onZoomIn,
-    required this.onZoomOut,
-    required this.onCenterUser,
-  });
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Positioned(
-      right: 12,
-      top: MediaQuery.of(context).padding.top + 96,
-      child: Column(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _RightControlButton(
-            icon: Icons.layers_outlined,
-            onPressed: onToggleLayers,
-            tooltip: 'Map Layers',
-            semanticLabel: 'Map layers',
-            color: colorScheme.primary,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: AppCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              elevation: 2,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: _modeColor(colorScheme, viewState),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      _modeIcon(viewState),
+                      color: colorScheme.onPrimaryContainer,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'EARIST CAVITE CAMPUS',
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: colorScheme.onSurface,
+                              ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          _modeSubtitle(viewState),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          const SizedBox(height: 8),
-          _RightControlButton(
-            icon: Icons.add,
-            onPressed: onZoomIn,
-            tooltip: 'Zoom In',
-            semanticLabel: 'Zoom in',
-            color: colorScheme.primary,
-          ),
-          const SizedBox(height: 4),
-          _RightControlButton(
-            icon: Icons.remove,
-            onPressed: onZoomOut,
-            tooltip: 'Zoom Out',
-            semanticLabel: 'Zoom out',
-            color: colorScheme.primary,
-          ),
-          const SizedBox(height: 8),
-          _RightControlButton(
-            icon: Icons.my_location,
-            onPressed: onCenterUser,
-            tooltip: 'My Location / Compass',
-            semanticLabel: 'Center on my location',
+          const SizedBox(width: 8),
+          _MapControlButton(
+            icon: Icons.search_outlined,
+            tooltip: 'Find Building',
+            onPressed: onBuildingSearch,
             color: colorScheme.primary,
           ),
         ],
@@ -1020,35 +861,135 @@ class _MapRightControls extends ConsumerWidget {
   }
 }
 
-/// Single circular control button on the right edge
-class _RightControlButton extends StatelessWidget {
+/// Map mode color for the title badge.
+Color _modeColor(ColorScheme colorScheme, MapViewState viewState) {
+  if (viewState.isIndoor) return colorScheme.primaryContainer;
+  return viewState.mapType == MapType.satellite
+      ? colorScheme.tertiaryContainer
+      : colorScheme.primaryContainer;
+}
+
+/// Map mode icon for the title badge.
+IconData _modeIcon(MapViewState viewState) {
+  if (viewState.isIndoor) return Icons.layers_outlined;
+  return viewState.mapType == MapType.satellite
+      ? Icons.satellite_outlined
+      : Icons.map_outlined;
+}
+
+/// Map mode subtitle for the title bar.
+String _modeSubtitle(MapViewState viewState) {
+  if (viewState.isIndoor) {
+    final buildingId = viewState.indoorBuildingId ?? '';
+    final floorId = viewState.indoorFloorId ?? '';
+    return 'Indoor: $buildingId > $floorId';
+  }
+  return viewState.mapType == MapType.satellite
+      ? 'Satellite View'
+      : 'Standard View';
+}
+
+/// All map control buttons consolidated at the bottom-right (Figma)
+class _MapControls extends ConsumerWidget {
+  final VoidCallback? onToggleIndoorMode;
+  final VoidCallback onToggleLayers;
+  final VoidCallback onZoomIn;
+  final VoidCallback onZoomOut;
+  final VoidCallback onCenterUser;
+
+  const _MapControls({
+    this.onToggleIndoorMode,
+    required this.onToggleLayers,
+    required this.onZoomIn,
+    required this.onZoomOut,
+    required this.onCenterUser,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final viewState = ref.watch(mapViewStateProvider);
+    final colorScheme = Theme.of(context).colorScheme;
+    final hasSelection = viewState.selectedBuildingId != null ||
+        viewState.selectedPathwayId != null ||
+        viewState.selectedRoomId != null;
+
+    return Positioned(
+      right: 12,
+      // Stay above the selection info bar when something is selected.
+      bottom: hasSelection ? 260 : 16,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onToggleIndoorMode != null) ...[
+            const SizedBox(height: 8),
+            _MapControlButton(
+              icon: Icons.exit_to_app_outlined,
+              tooltip: 'Exit Indoor View',
+              onPressed: onToggleIndoorMode!,
+              color: colorScheme.primary,
+            ),
+          ],
+          const SizedBox(height: 12),
+          _MapControlButton(
+            icon: Icons.layers_outlined,
+            tooltip: 'Map Layers',
+            onPressed: onToggleLayers,
+            color: colorScheme.primary,
+          ),
+          const SizedBox(height: 8),
+          _MapControlButton(
+            icon: Icons.add,
+            tooltip: 'Zoom In',
+            onPressed: onZoomIn,
+            color: colorScheme.primary,
+          ),
+          const SizedBox(height: 4),
+          _MapControlButton(
+            icon: Icons.remove,
+            tooltip: 'Zoom Out',
+            onPressed: onZoomOut,
+            color: colorScheme.primary,
+          ),
+          const SizedBox(height: 12),
+          _MapControlButton(
+            icon: Icons.my_location,
+            tooltip: 'My Location / Compass',
+            onPressed: onCenterUser,
+            color: colorScheme.primary,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Single circular control button at bottom-right
+class _MapControlButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onPressed;
-  final String tooltip;
-  final String semanticLabel;
+  final String? tooltip;
   final Color color;
 
-  const _RightControlButton({
+  const _MapControlButton({
     required this.icon,
     required this.onPressed,
-    required this.tooltip,
-    required this.semanticLabel,
+    this.tooltip,
     required this.color,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: AppIconButton(
-        icon: icon,
-        size: IconButtonSize.medium,
-        onPressed: onPressed,
-        backgroundColor: Colors.white.withValues(alpha: 0.95),
-        foregroundColor: color,
-        semanticLabel: semanticLabel,
-      ),
+    final button = AppIconButton(
+      icon: icon,
+      size: IconButtonSize.medium,
+      onPressed: onPressed,
+      backgroundColor: Colors.white.withValues(alpha: 0.95),
+      foregroundColor: color,
     );
+    if (tooltip == null) {
+      return button;
+    }
+    return Tooltip(message: tooltip, child: button);
   }
 }
 
