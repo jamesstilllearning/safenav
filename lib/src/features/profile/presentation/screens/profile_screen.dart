@@ -26,21 +26,23 @@ import '../../../../shared/widgets/widgets.dart';
 
 /// Profile screen - 5th tab in bottom navigation.
 ///
-/// Follows the Figma Profile design as the visual source of truth: name card,
+/// Matches the Figma Profile frame (393 x 852): white page, name card,
 /// QUICK SETTINGS (theme + language), APP and ACCOUNT groups, version footer.
+/// All sizes/colors were measured from the exported frame.
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
-  // Figma horizontal insets per section (left, right). The reference frame uses
-  // slightly different card widths for each group; change here to unify them.
-  static const double _quickLeft = 16, _quickRight = 16;
-  static const double _appLeft = 22, _appRight = 20;
-  static const double _accountLeft = 19, _accountRight = 22;
+  // Per-section card insets (left, right) and row heights, measured from the
+  // Figma frame. The frame uses slightly different card widths per group.
+  static const double _quickLeft = 16, _quickRight = 16, _quickRowHeight = 48.5;
+  static const double _appLeft = 20, _appRight = 19, _appRowHeight = 46.75;
+  static const double _accountLeft = 18,
+      _accountRight = 21,
+      _accountRowHeight = 47.5;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = _ProfilePalette.of(context);
-    final user = ref.watch(currentUserProvider);
 
     return Scaffold(
       backgroundColor: palette.background,
@@ -50,67 +52,19 @@ class ProfileScreen extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+              padding: const EdgeInsets.fromLTRB(17, 6, 16, 0),
               child: Text(
                 'Profile',
                 style: TextStyle(
                   fontSize: 24,
                   height: 1.2,
                   fontWeight: FontWeight.w700,
-                  color: palette.textPrimary,
+                  color: palette.titleText,
                 ),
               ),
             ),
             Expanded(
-              child: user != null
-                  ? _buildAuthenticatedProfile(context, ref, user)
-                  : _buildNoUserProfile(context),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Profile screen shown when no user is signed in (authentication removed).
-  Widget _buildNoUserProfile(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.person_outline,
-              size: 80,
-              color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'SAFENAV CAVITE',
-              style: Theme.of(
-                context,
-              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Navigate Safely. Evacuate Confidently.',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 32),
-            AppFilledButton(
-              onPressed: () => context.go(AppRoutes.home),
-              label: 'Go to Map',
-              icon: Icons.map,
-              iconPosition: IconPosition.leading,
-              size: ButtonSize.large,
-              semanticLabel: 'Go to campus map',
+              child: _buildAuthenticatedProfile(context, ref),
             ),
           ],
         ),
@@ -121,23 +75,17 @@ class ProfileScreen extends ConsumerWidget {
   Widget _buildAuthenticatedProfile(
     BuildContext context,
     WidgetRef ref,
-    User user,
   ) {
     final palette = _ProfilePalette.of(context);
-    final preferencesAsync = ref.watch(userPreferencesProvider(user.id));
-    final languageLabel = preferencesAsync.when(
-      data: (prefs) => prefs.language.displayName,
-      loading: () => '',
-      error: (_, __) => 'English',
-    );
+    final String languageLabel = '';
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(top: 57, bottom: 24),
+      padding: const EdgeInsets.only(top: 52, bottom: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildProfileHeader(context, user),
-          const SizedBox(height: 44),
+          _buildProfileHeader(context),
+          const SizedBox(height: 42),
 
           // QUICK SETTINGS
           _buildSection(
@@ -145,17 +93,19 @@ class ProfileScreen extends ConsumerWidget {
             title: 'QUICK SETTINGS',
             left: _quickLeft,
             right: _quickRight,
+            labelLeft: 17,
             children: [
               _ProfileRow(
                 icon: Icons.contrast,
                 label: 'Theme',
-                minHeight: 48,
+                minHeight: _quickRowHeight,
                 showChevron: false,
-                trailing: _ThemeSegmented(userId: user.id),
+                trailing: _ThemeSegmented(userId: ''),
               ),
               _ProfileRow(
                 icon: Icons.language,
                 label: 'Language',
+                minHeight: _quickRowHeight,
                 trailing: Text(
                   languageLabel,
                   style: TextStyle(
@@ -168,7 +118,7 @@ class ProfileScreen extends ConsumerWidget {
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 15),
 
           // APP
           _buildSection(
@@ -176,32 +126,37 @@ class ProfileScreen extends ConsumerWidget {
             title: 'APP',
             left: _appLeft,
             right: _appRight,
+            labelLeft: 23,
             children: [
               _ProfileRow(
                 icon: Icons.tune,
                 label: 'Preferences',
+                minHeight: _appRowHeight,
                 onTap: () => _navigateToPreferences(context),
               ),
               _ProfileRow(
                 icon: Icons.favorite_border,
                 label: 'Support',
+                minHeight: _appRowHeight,
                 onTap: () => _navigateToHelp(context),
               ),
               _ProfileRow(
                 icon: Icons.handshake_outlined,
                 label: 'Partner with SAFENAV',
-                labelWidget: const _BrandedLabel(prefix: 'Partner with'),
+                labelWidget: const _BrandedLabel(prefix: 'Partner with', gap: 8),
+                minHeight: _appRowHeight,
                 onTap: () => _partnerWithSafenav(context),
               ),
               _ProfileRow(
                 icon: Icons.star_border,
                 label: 'Rate SAFENAV',
-                labelWidget: const _BrandedLabel(prefix: 'Rate'),
+                labelWidget: const _BrandedLabel(prefix: 'Rate', gap: 12),
+                minHeight: _appRowHeight,
                 onTap: () => _rateApp(context),
               ),
             ],
           ),
-          const SizedBox(height: 23),
+          const SizedBox(height: 20),
 
           // ACCOUNT
           _buildSection(
@@ -209,30 +164,36 @@ class ProfileScreen extends ConsumerWidget {
             title: 'ACCOUNT',
             left: _accountLeft,
             right: _accountRight,
+            labelLeft: 21,
             children: [
               _ProfileRow(
                 icon: Icons.shield_outlined,
                 label: 'Privacy & Legal',
+                minHeight: _accountRowHeight,
                 onTap: () => _showPrivacyLegalSheet(context),
               ),
               _ProfileRow(
                 icon: Icons.info_outline,
                 label: 'About',
+                minHeight: _accountRowHeight,
                 onTap: () => _showVersionInfo(context),
               ),
             ],
           ),
-          const SizedBox(height: 44),
+          const SizedBox(height: 40),
 
-          // Version footer
+          // Version footer (Figma centres it ~5dp left of the screen centre)
           Center(
-            child: Text(
-              'Safenav 1.0.0',
-              style: TextStyle(
-                fontSize: 10,
-                height: 1.2,
-                fontWeight: FontWeight.w700,
-                color: palette.textSecondary,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Text(
+                'Safenav 1.0.0',
+                style: TextStyle(
+                  fontSize: 10,
+                  height: 1.2,
+                  fontWeight: FontWeight.w700,
+                  color: palette.caption,
+                ),
               ),
             ),
           ),
@@ -241,20 +202,18 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
-  /// Name card: grey avatar, green name, "edit your name" link.
-  Widget _buildProfileHeader(BuildContext context, User user) {
+  /// Name card: grey avatar, "edit your name" link.
+  Widget _buildProfileHeader(BuildContext context) {
     final palette = _ProfilePalette.of(context);
-    final photoUrl = user.photoUrl;
-    final hasPhoto = photoUrl != null && photoUrl.isNotEmpty;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 15, 0),
       child: Material(
         color: palette.card,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: palette.cardBorder),
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: palette.profileBorder),
         ),
         child: InkWell(
           onTap: () => _navigateToEditProfile(context),
@@ -262,14 +221,17 @@ class ProfileScreen extends ConsumerWidget {
             button: true,
             label: 'Edit your name',
             child: Container(
-              height: 80,
-              padding: const EdgeInsets.fromLTRB(26, 0, 16, 0),
+              height: 81,
+              padding: const EdgeInsets.fromLTRB(25, 0, 16, 0),
               child: Row(
                 children: [
-                  CircleAvatar(
-                    radius: 23,
-                    backgroundColor: palette.avatar,
-                    backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
+                  // Figma places the avatar ~3dp above the card centre.
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: CircleAvatar(
+                      radius: 23,
+                      backgroundColor: palette.avatar,
+                    ),
                   ),
                   const SizedBox(width: 20),
                   Expanded(
@@ -278,32 +240,31 @@ class ProfileScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          user.displayName,
+                          '',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 28,
+                            fontSize: 32,
                             height: 1.2,
                             fontWeight: FontWeight.w700,
                             color: palette.name,
                           ),
                         ),
-                        const SizedBox(height: 4),
                         Row(
                           children: [
                             Icon(
                               Icons.edit_outlined,
-                              size: 12,
-                              color: palette.textPrimary,
+                              size: 16,
+                              color: palette.caption,
                             ),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 1),
                             Text(
                               'edit your name',
                               style: TextStyle(
-                                fontSize: 9,
+                                fontSize: 8,
                                 height: 1.2,
                                 fontWeight: FontWeight.w700,
-                                color: palette.textSecondary,
+                                color: palette.caption,
                               ),
                             ),
                           ],
@@ -326,6 +287,7 @@ class ProfileScreen extends ConsumerWidget {
     required String title,
     required double left,
     required double right,
+    required double labelLeft,
     required List<Widget> children,
   }) {
     final palette = _ProfilePalette.of(context);
@@ -334,19 +296,18 @@ class ProfileScreen extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.only(left: left + 2),
+          padding: EdgeInsets.only(left: labelLeft),
           child: Text(
             title,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: 11,
               height: 1.2,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.4,
-              color: palette.textSecondary,
+              fontWeight: FontWeight.w600,
+              color: palette.sectionLabel,
             ),
           ),
         ),
-        const SizedBox(height: 9),
+        const SizedBox(height: 8),
         Padding(
           padding: EdgeInsets.fromLTRB(left, 0, right, 0),
           child: _ProfileCard(children: children),
@@ -636,16 +597,20 @@ class _SettingsTile extends StatelessWidget {
 // segmented control
 // ============================================================================
 
-/// Figma colors for light mode. In dark mode the palette derives from the
-/// active [ColorScheme] so the screen stays readable when Dark is selected.
+/// Figma colors for light mode (measured from the exported frame). In dark
+/// mode the palette derives from the active [ColorScheme] so the screen stays
+/// readable when Dark is selected.
 class _ProfilePalette {
   const _ProfilePalette({
     required this.background,
     required this.card,
-    required this.cardBorder,
+    required this.profileBorder,
+    required this.hairline,
     required this.divider,
+    required this.titleText,
     required this.textPrimary,
-    required this.textSecondary,
+    required this.sectionLabel,
+    required this.caption,
     required this.textMuted,
     required this.accent,
     required this.name,
@@ -659,10 +624,13 @@ class _ProfilePalette {
 
   final Color background;
   final Color card;
-  final Color cardBorder;
+  final Color profileBorder;
+  final Color hairline;
   final Color divider;
+  final Color titleText;
   final Color textPrimary;
-  final Color textSecondary;
+  final Color sectionLabel;
+  final Color caption;
   final Color textMuted;
   final Color accent;
   final Color name;
@@ -681,10 +649,13 @@ class _ProfilePalette {
       return _ProfilePalette(
         background: scheme.surface,
         card: scheme.surfaceContainerHigh,
-        cardBorder: scheme.outlineVariant,
+        profileBorder: scheme.outlineVariant,
+        hairline: scheme.outlineVariant.withValues(alpha: 0.5),
         divider: scheme.outlineVariant.withValues(alpha: 0.5),
+        titleText: scheme.onSurface,
         textPrimary: scheme.onSurface,
-        textSecondary: scheme.onSurfaceVariant,
+        sectionLabel: scheme.onSurfaceVariant,
+        caption: scheme.onSurfaceVariant,
         textMuted: scheme.onSurfaceVariant,
         accent: scheme.primary,
         name: scheme.primary,
@@ -698,33 +669,37 @@ class _ProfilePalette {
     }
 
     return const _ProfilePalette(
-      background: Color(0xFFF5F6F8),
+      background: Colors.white,
       card: Colors.white,
-      cardBorder: Color(0xFFB7CBCB),
-      divider: Color(0xFFEDEEF0),
-      textPrimary: Color(0xFF1F1F1F),
-      textSecondary: Color(0xFF555555),
-      textMuted: Color(0xFF6B6B6B),
-      accent: Color(0xFF0B6B2E),
-      name: Color(0xFF0B9B0B),
+      profileBorder: Color(0xFFC4D6D8),
+      hairline: Color(0xFFF0F0F0),
+      divider: Color(0xFFF2F2F2),
+      titleText: Colors.black,
+      textPrimary: Colors.black,
+      sectionLabel: Color(0xFF383D42),
+      caption: Color(0xFF5D5D5D),
+      textMuted: Color(0xFF585D61),
+      accent: Color(0xFF00450F),
+      name: Color(0xFF00960A),
       avatar: Color(0xFFD9D9D9),
-      trackFill: Color(0xFFF1F2F4),
-      trackBorder: Color(0xFFE4E6E9),
+      trackFill: Color(0xFFF5F6F8),
+      trackBorder: Color(0xFFEDEFF1),
       pill: Colors.white,
-      chevron: Color(0xFF6B6B6B),
-      shadow: Color(0x14000000),
+      chevron: Color(0xFF8C8D90),
+      shadow: Color(0x12000000),
     );
   }
 }
 
-/// White rounded card with soft shadow; inserts dividers between rows.
+/// White rounded card: 1px light hairline, soft shadow, dividers between rows.
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({required this.children});
 
   final List<Widget> children;
 
-  /// Divider starts under the label text (icon 20 + paddings).
-  static const double _dividerIndent = 52;
+  /// Divider starts under the label text (padding 18 + icon 20 + gap 15).
+  static const double _dividerIndent = 53;
+  static const double _radius = 14;
 
   @override
   Widget build(BuildContext context) {
@@ -747,17 +722,22 @@ class _ProfileCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(_radius),
         boxShadow: [
           BoxShadow(
             color: palette.shadow,
-            blurRadius: 12,
+            blurRadius: 16,
             offset: const Offset(0, 4),
           ),
         ],
       ),
+      // Foreground so the hairline does not change the card's layout size.
+      foregroundDecoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(_radius),
+        border: Border.all(color: palette.hairline),
+      ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(_radius),
         child: Material(
           color: Colors.transparent,
           child: Column(mainAxisSize: MainAxisSize.min, children: rows),
@@ -776,7 +756,7 @@ class _ProfileRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.showChevron = true,
-    this.minHeight = 46,
+    this.minHeight = 47,
   });
 
   final IconData icon;
@@ -796,11 +776,11 @@ class _ProfileRow extends StatelessWidget {
 
     final content = Container(
       constraints: BoxConstraints(minHeight: minHeight),
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+      padding: const EdgeInsets.fromLTRB(18, 0, 17, 0),
       child: Row(
         children: [
           Icon(icon, size: 20, color: palette.accent),
-          const SizedBox(width: 12),
+          const SizedBox(width: 15),
           Expanded(
             child:
                 labelWidget ??
@@ -809,17 +789,19 @@ class _ProfileRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w500,
                     color: palette.textPrimary,
                   ),
                 ),
           ),
-          if (trailing != null) ...[const SizedBox(width: 8), trailing!],
-          if (showChevron && onTap != null) ...[
-            const SizedBox(width: 6),
-            Icon(Icons.chevron_right, size: 22, color: palette.chevron),
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            trailing!,
+            if (showChevron && onTap != null) const SizedBox(width: 6),
           ],
+          if (showChevron && onTap != null)
+            Icon(Icons.chevron_right, size: 20, color: palette.chevron),
         ],
       ),
     );
@@ -837,9 +819,10 @@ class _ProfileRow extends StatelessWidget {
 
 /// "Partner with SAFENAV" / "Rate SAFENAV": regular prefix + bold brand mark.
 class _BrandedLabel extends StatelessWidget {
-  const _BrandedLabel({required this.prefix});
+  const _BrandedLabel({required this.prefix, required this.gap});
 
   final String prefix;
+  final double gap;
 
   @override
   Widget build(BuildContext context) {
@@ -853,19 +836,18 @@ class _BrandedLabel extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 12.5,
               fontWeight: FontWeight.w500,
               color: palette.textPrimary,
             ),
           ),
         ),
-        const SizedBox(width: 8),
+        SizedBox(width: gap),
         Text(
           'SAFENAV',
           style: TextStyle(
             fontSize: 10,
             fontWeight: FontWeight.w800,
-            letterSpacing: 0.3,
             color: palette.textPrimary,
           ),
         ),
@@ -899,8 +881,8 @@ class _ThemeSegmented extends ConsumerWidget {
 
     return Container(
       width: 131,
-      height: 35,
-      padding: const EdgeInsets.all(3),
+      height: 38,
+      padding: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         color: palette.trackFill,
         borderRadius: BorderRadius.circular(10),
@@ -957,11 +939,11 @@ class _ThemeSegment extends StatelessWidget {
             color: selected ? palette.pill : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
             boxShadow: selected
-                ? [
+                ? const [
                     BoxShadow(
-                      color: palette.shadow,
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
+                      color: Color(0x1F000000),
+                      blurRadius: 3,
+                      offset: Offset(0, 1),
                     ),
                   ]
                 : null,

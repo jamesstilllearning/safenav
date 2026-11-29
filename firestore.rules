@@ -183,6 +183,15 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Campus Service Contacts (emergency_contacts): public read; admin/security write
+    // Read by the Emergency Screen "Call for help" buttons (no auth required,
+    // matching the other public reference collections).
+    match /emergency_contacts/{contactId} {
+      allow read: if isAuthenticated() || request.auth == null;
+      allow create, update: if isAdminOrSecurity();
+      allow delete: if isAdmin();
+    }
+
     // Assembly Points: public read; admin/security write
     match /assembly_points/{pointId} {
       allow read: if isAuthenticated() || request.auth == null;
