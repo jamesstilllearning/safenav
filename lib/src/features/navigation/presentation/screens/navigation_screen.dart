@@ -25,7 +25,7 @@
 library;
 
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:material_ui/material_ui.dart' hide NavigationDestination;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/navigation_providers.dart';
