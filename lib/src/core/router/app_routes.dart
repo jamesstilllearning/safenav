@@ -30,6 +30,28 @@ class AppRoutes {
   /// Navigation/routing route
   static const String navigation = '/navigation';
 
+  /// Quick access / destination selection route
+  static const String quickAccess = '/navigation/quick-access';
+
+  /// Destination directory route (building/room/facility directory)
+  static const String destinationDirectory = '/navigation/destination-directory';
+
+  /// Route calculation and display route
+  static const String navigationRoute = '/navigation/route';
+
+  /// Gets the quick access route
+  static String get quickAccessRoute => quickAccess;
+
+  /// Start-location selection route
+  static const String startSelection = '/navigation/start-selection';
+
+  /// Gets the start-selection route
+  static String get startSelectionRoute => startSelection;
+
+  /// Gets the route screen route for the given destination zone id
+  static String navigationRouteRoute(String destinationId) =>
+      '/navigation/route/$destinationId';
+
   /// Emergency/SOS route
   static const String emergency = '/emergency';
 

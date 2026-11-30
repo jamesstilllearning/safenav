@@ -12,6 +12,10 @@ import 'app_routes.dart';
 import '../../features/onboarding/onboarding.dart';
 import '../../features/map/presentation/screens/map_screen.dart';
 import '../../features/navigation/presentation/screens/navigation_screen.dart';
+import '../../features/navigation/presentation/screens/quick_access.dart';
+import '../../features/navigation/presentation/screens/destination_directory.dart';
+import '../../features/navigation/presentation/screens/route.dart';
+import '../../features/navigation/presentation/screens/start_selection_screen.dart';
 import '../../features/emergency/presentation/screens/emergency_screen.dart';
 import '../../features/emergency/presentation/screens/evacuation_route_screen.dart';
 import '../../features/alerts/presentation/screens/alerts_screen.dart';
@@ -105,6 +109,28 @@ List<RouteBase> _buildRoutes() {
               name: 'navigation',
               builder: (context, state) => const NavigationScreen(),
               routes: [
+                GoRoute(
+                  path: 'quick-access',
+                  name: 'quick-access',
+                  builder: (context, state) => const QuickAccessScreen(),
+                ),
+                GoRoute(
+                  path: 'destination-directory',
+                  name: 'destination-directory',
+                  builder: (context, state) => const DestinationDirectoryScreen(),
+                ),
+                GoRoute(
+                  path: 'start-selection',
+                  name: 'start-selection',
+                  builder: (context, state) => const StartSelectionScreen(),
+                ),
+                GoRoute(
+                  path: 'route/:destinationId',
+                  name: 'navigation-route',
+                  builder: (context, state) => RouteScreen(
+                    destinationId: state.pathParameters['destinationId']!,
+                  ),
+                ),
                 GoRoute(
                   path: ':routeId',
                   name: 'navigation-detail',

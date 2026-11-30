@@ -25,9 +25,11 @@
 library;
 
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/router/app_routes.dart';
 import '../providers/navigation_providers.dart';
 import '../providers/navigation_controller.dart'
     show
@@ -92,6 +94,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
+  // Map transformation controller for zoom / pan / recenter on the campus illustration.
+  final TransformationController _mapController = TransformationController();
+
   // Floor selection state for route preview (Figma Navigate 2: chips 3 / 2 / 1 / G).
   // Local UI state only — the campus illustration is a single static image so
   // per-floor map switching is not yet implemented.
@@ -110,7 +115,22 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   void dispose() {
     _searchController.dispose();
     _searchFocus.dispose();
+    _mapController.dispose();
     super.dispose();
+  }
+
+  /// Return the map to its default position and scale.
+  void _recenterMap() {
+    _mapController.value = Matrix4.identity();
+  }
+
+  Widget _buildRecenterButton() {
+    return AppIconButton(
+      onPressed: _recenterMap,
+      icon: Icons.center_focus_strong,
+      tooltip: 'Recenter map',
+      semanticLabel: 'Recenter campus map',
+    );
   }
 
   @override
@@ -163,7 +183,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
       body: Stack(
         children: [
           // Campus map illustration - full-bleed background (Figma Navigate 1)
-          const Positioned.fill(child: _CampusMap()),
+          Positioned.fill(child: _CampusMap(controller: _mapController)),
 
           // Title + floating search bar
           Positioned(
@@ -175,7 +195,16 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildTitle(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        Expanded(child: _buildTitle()),
+                        const SizedBox(width: 12),
+                        _buildRecenterButton(),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 20),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -294,7 +323,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   Widget _buildQuickAccessButton(_QuickAccessItem item) {
     return _QuickAccessButton(
       label: item.label,
-      onTap: () => _selectQuickAccessDestination(item.query),
+      onTap: () => context.push(AppRoutes.quickAccessRoute),
     );
   }
 
@@ -314,7 +343,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
       resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
-          const Positioned.fill(child: _CampusMap()),
+          Positioned.fill(child: _CampusMap(controller: _mapController)),
 
           // Route line + destination marker (Figma-positioned, see library docs)
           if (_kShowIllustrativeRoute) const Positioned.fill(child: _RouteOverlay()),
@@ -343,6 +372,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          _buildRecenterButton(),
+                          const SizedBox(height: 10),
                           for (var i = 0; i < floors.length; i++) ...[
                             if (i > 0) const SizedBox(height: 3),
                             _FloorChip(
@@ -663,17 +694,65 @@ class _QuickAccessItem {
 }
 
 /// Full-bleed campus illustration used behind both Navigate screens.
+///
+/// The illustration is rendered with [flutter_svg] (never a WebView) inside an
+/// [InteractiveViewer] so users can zoom, pan, and recentre it. [BoxFit.contain]
+/// keeps the complete illustration visible at its original proportions.
 class _CampusMap extends StatelessWidget {
-  const _CampusMap();
+  final TransformationController controller;
+
+  const _CampusMap({required this.controller});
 
   @override
   Widget build(BuildContext context) {
+    return InteractiveViewer(
+      transformationController: controller,
+      minScale: 1.0,
+      maxScale: 4.0,
+      clipBehavior: Clip.none,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final size = constraints.biggest;
+          return ColoredBox(
+            color: _NavTokens.mapBackground,
+            child: SizedBox.fromSize(
+              size: size,
+              child: SvgPicture.asset(
+                'assets/maps/campus_illustration.svg',
+                width: size.width,
+                height: size.height,
+                fit: BoxFit.contain,
+                alignment: Alignment.center,
+                errorBuilder: _buildSvgError,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildSvgError(BuildContext context, Object error, StackTrace stackTrace) {
     return ColoredBox(
       color: _NavTokens.mapBackground,
-      child: SvgPicture.asset(
-        'assets/maps/campus_illustration.svg',
-        fit: BoxFit.cover,
-        alignment: Alignment.center,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, size: 48, color: Colors.red),
+            const SizedBox(height: 8),
+            Text(
+              'Campus illustration unavailable',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'The campus map illustration could not be rendered.',
+              style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
       ),
     );
   }

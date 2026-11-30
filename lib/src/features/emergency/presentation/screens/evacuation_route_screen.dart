@@ -34,9 +34,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../shared/widgets/widgets.dart';
 import '../../data/models/emergency_report.dart';
+import '../../data/models/evacuation_destination.dart';
+import '../../data/services/evacuation_route_service.dart';
 import '../providers/emergency_providers.dart';
+import '../providers/evacuation_providers.dart';
 import '../../../navigation/data/models/navigation_models.dart';
 import '../../../navigation/presentation/providers/navigation_providers.dart';
+import '../../../../core/router/app_routes.dart';
 
 /// Design tokens sampled from the Figma "Emergency (2)" frame.
 class _EvacTokens {
@@ -290,6 +294,8 @@ class _EvacuationRouteScreenState extends ConsumerState<EvacuationRouteScreen> {
               _buildActionsRow(),
               const SizedBox(height: 8),
               _buildExitsPanel(),
+              const SizedBox(height: 17),
+              _buildSafeRoutesPanel(ref),
             ],
           ),
         ),
@@ -670,6 +676,243 @@ class _EvacuationRouteScreenState extends ConsumerState<EvacuationRouteScreen> {
           onGo: _showNearestSafeZone,
         ),
       ],
+    );
+  }
+}
+
+  // -----------------------------------------------------------------------
+  // Safe evacuation routes panel (Stage 5)
+  //
+  // Lists each designated evacuation destination together with the safe route
+  // computed over the SVG campus navigation graph. Destinations in a
+  // disconnected graph component are reported as unreachable; no route is
+  // fabricated for them.
+  // -----------------------------------------------------------------------
+
+  Widget _buildSafeRoutesPanel(WidgetRef ref) {
+    final destinations = ref.watch(designatedEvacuationDestinationsProvider);
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(horizontal: 23),
+      padding: const EdgeInsets.fromLTRB(17, 22, 17, 22),
+      decoration: BoxDecoration(
+        color: _EvacTokens.surface,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Safe Evacuation Routes',
+            style: TextStyle(
+              color: _EvacTokens.text,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ...destinations.map((dest) => _SafeRouteTile(destination: dest)),
+        ],
+      ),
+    );
+  }
+
+/// Tile showing the safe-route result for one designated evacuation destination.
+class _SafeRouteTile extends ConsumerWidget {
+  final DesignatedEvacuationDestination destination;
+
+  const _SafeRouteTile({required this.destination});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final resultAsync = ref.watch(evacuationRouteProvider(destination.id));
+
+    return resultAsync.when(
+      data: (result) => _SafeRouteTileData(
+        destination: destination,
+        result: result,
+        onGo: result.isReachable
+            ? () => _navigateToEvacuationDestination(context, ref, destination)
+            : null,
+      ),
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Center(child: InlineLoading(message: 'Computing safe route...')),
+      ),
+      error: (error, _) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Center(
+          child: Text(
+            'Unable to compute route: $error',
+            style: TextStyle(
+              color: _EvacTokens.hint,
+              fontSize: 11,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _navigateToEvacuationDestination(
+    BuildContext context,
+    WidgetRef ref,
+    DesignatedEvacuationDestination destination,
+  ) {
+    ref.read(navigationDestinationProvider.notifier).state =
+        destination.toNavigationDestination();
+    Navigator.pushNamed(context, AppRoutes.navigation);
+  }
+}
+
+/// Read-only content of a computed safe-route result.
+class _SafeRouteTileData extends StatelessWidget {
+  final DesignatedEvacuationDestination destination;
+  final EvacuationRouteResult result;
+  final VoidCallback? onGo;
+
+  const _SafeRouteTileData({
+    required this.destination,
+    required this.result,
+    required this.onGo,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Semantics(
+      button: true,
+      enabled: onGo != null,
+      label: destination.name,
+      excludeSemantics: true,
+      onTap: onGo,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: onGo != null ? Colors.white : Colors.grey.withValues(alpha: 0.25),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: onGo != null ? _EvacTokens.green : Colors.transparent,
+            width: 1,
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          destination.name,
+                          style: const TextStyle(
+                            color: _EvacTokens.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          result.isReachable
+                              ? 'Safe route available · ${result.distanceText}'
+                              : 'No safe route available',
+                          style: TextStyle(
+                            color: result.isReachable
+                                ? _EvacTokens.greenText
+                                : colorScheme.error,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (onGo != null)
+                    Container(
+                      width: 48,
+                      height: 25,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _EvacTokens.yellow,
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: const Text(
+                        'GO',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (result.hasUnverifiedTransitions) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline,
+                      size: 14,
+                      color: Colors.orange,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Route crosses unverified floor/building transitions — '
+                        'follow at your own risk.',
+                        style: TextStyle(
+                          color: Colors.orange.shade700,
+                          fontSize: 9.5,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (!result.isReachable && result.unreachableReason != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.block,
+                      size: 14,
+                      color: colorScheme.error,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        result.unreachableReason!,
+                        style: TextStyle(
+                          color: colorScheme.error,
+                          fontSize: 9.5,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
