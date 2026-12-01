@@ -19,7 +19,11 @@ pluginManagement {
 
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
-    id("com.android.application") version "9.1.1" apply false
+    id("com.android.application") version "8.11.1" apply false
+    // Pinned Kotlin Gradle Plugin (AGP 8.x does not have built-in Kotlin). Declared versionless
+    // in app/build.gradle.kts so Flutter 3.47.6's plugin detection regex matches and it does not
+    // re-apply `kotlin-android` itself (which would conflict with a pinned version).
+    id("org.jetbrains.kotlin.android") version "2.2.21" apply false
     // START: FlutterFire Configuration
     id("com.google.gms.google-services") version("4.4.1") apply false
     // END: FlutterFire Configuration

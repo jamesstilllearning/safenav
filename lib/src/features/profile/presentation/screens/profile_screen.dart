@@ -331,53 +331,14 @@ class ProfileScreen extends ConsumerWidget {
   }
 }
 
-/// Name card: grey avatar, current name, inline "edit your name" that opens a
-/// text field for editing; saves via authService.updateProfile (which also
-/// persists to Firestore through firestoreService.updateUserProfile).
-class _ProfileHeader extends ConsumerStatefulWidget {
+/// Name card: grey avatar, current name. Name is displayed read-only —
+/// inline "edit your name" was removed because entering a name crashed via
+/// authService.updateProfile → Firestore.
+class _ProfileHeader extends ConsumerWidget {
   const _ProfileHeader();
 
   @override
-  ConsumerState<_ProfileHeader> createState() => _ProfileHeaderState();
-}
-
-class _ProfileHeaderState extends ConsumerState<_ProfileHeader> {
-  bool _editing = false;
-  final TextEditingController _controller = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    final user = ref.read(authServiceProvider).currentUser;
-    _controller.text = user?.displayName ?? '';
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final name = _controller.text.trim();
-    if (name.isEmpty) return;
-    final auth = ref.read(authServiceProvider);
-    final result = await auth.updateProfile(displayName: name);
-    if (!mounted) return;
-    if (result.isSuccess) {
-      setState(() => _editing = false);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to update name: ${result.failure.message}'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final palette = _ProfilePalette.of(context);
     final user = ref.read(authServiceProvider).currentUser;
     final displayName = user?.displayName ?? '';
@@ -391,115 +352,39 @@ class _ProfileHeaderState extends ConsumerState<_ProfileHeader> {
           borderRadius: BorderRadius.circular(8),
           side: BorderSide(color: palette.profileBorder),
         ),
-        child: InkWell(
-          onTap: _editing ? null : () {
-            _controller.text = displayName;
-            setState(() => _editing = true);
-          },
-          child: Semantics(
-            button: true,
-            label: 'Edit your name',
-            child: Container(
-              height: 81,
-              padding: const EdgeInsets.fromLTRB(25, 0, 16, 0),
-              child: Row(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: CircleAvatar(
-                      radius: 23,
-                      backgroundColor: palette.avatar,
-                    ),
-                  ),
-                  const SizedBox(width: 20),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (_editing) ...[
-                          TextField(
-                            controller: _controller,
-                            autofocus: true,
-                            style: TextStyle(
-                              fontSize: 32,
-                              height: 1.2,
-                              fontWeight: FontWeight.w700,
-                              color: palette.name,
-                            ),
-                            decoration: const InputDecoration(
-                              isCollapsed: true,
-                              border: InputBorder.none,
-                            ),
-                            onSubmitted: (_) => _save(),
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              GestureDetector(
-                                onTap: _save,
-                                child: const Icon(
-                                  Icons.check,
-                                  size: 16,
-                                  color: Colors.green,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              GestureDetector(
-                                onTap: () {
-                                  _controller.text = displayName;
-                                  setState(() => _editing = false);
-                                },
-                                child: Text(
-                                  'Cancel',
-                                  style: TextStyle(
-                                    fontSize: 8,
-                                    height: 1.2,
-                                    fontWeight: FontWeight.w700,
-                                    color: palette.caption,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ] else ...[
-                          Text(
-                            displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 32,
-                              height: 1.2,
-                              fontWeight: FontWeight.w700,
-                              color: palette.name,
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.edit_outlined,
-                                size: 16,
-                                color: palette.caption,
-                              ),
-                              const SizedBox(width: 1),
-                              Text(
-                                'edit your name',
-                                style: TextStyle(
-                                  fontSize: 8,
-                                  height: 1.2,
-                                  fontWeight: FontWeight.w700,
-                                  color: palette.caption,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
+        child: Container(
+          height: 81,
+          padding: const EdgeInsets.fromLTRB(25, 0, 16, 0),
+          child: Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: CircleAvatar(
+                  radius: 23,
+                  backgroundColor: palette.avatar,
+                ),
               ),
-            ),
+              const SizedBox(width: 20),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      displayName.isEmpty ? 'User' : displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 32,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                        color: palette.name,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -988,6 +873,7 @@ class _ThemeSegmented extends ConsumerWidget {
       width: 131,
       height: 38,
       padding: const EdgeInsets.symmetric(vertical: 2),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: palette.trackFill,
         borderRadius: BorderRadius.circular(10),

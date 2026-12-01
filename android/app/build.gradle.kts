@@ -1,5 +1,7 @@
 plugins {
     id("com.android.application")
+    // Required for AGP 8.x (Flutter 3.47.6 plugin expects the legacy Android DSL).
+    id("org.jetbrains.kotlin.android")
     // START: FlutterFire Configuration
     id("com.google.gms.google-services")
     // END: FlutterFire Configuration
@@ -39,6 +41,15 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    // Tell AGP a CMake build exists so Flutter's Gradle plugin skips its automatic
+    // NDK download (forceNdkDownload returns early when cmake.path is non-null).
+    // This project has no native C++ sources; the CMakeLists.txt is a no-op stub.
+    externalNativeBuild {
+        cmake {
+            path = project.file("src/main/cpp/CMakeLists.txt")
         }
     }
 }

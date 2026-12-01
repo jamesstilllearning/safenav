@@ -52,9 +52,9 @@ class CampusMapParser {
 
       // Apply coordinate transformation
     } catch (e) {
-      // Fallback: create empty list
+      // Fallback: create empty list when the HTML map asset is unavailable.
+      // Do not rethrow — MapScreen must render even without the interactive map asset.
       _cachedRooms = [];
-      rethrow;
     }
   }
 

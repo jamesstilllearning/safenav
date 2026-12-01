@@ -8,27 +8,23 @@
 /// screen, passing the destination's actual unique identifier.
 ///
 /// Layout follows the Figma "Navigate" (Quick Access) frame, 393 x 852dp, with
-/// every size measured from the exported 2x image:
+/// every size measured from the exported 2x image (finalroute.png):
 ///
-///   title        24sp ExtraBold, line box starts 29dp from the frame top
-///   search bar   360 x 48 at (17, 79)           #EEE7E7, 12dp corners
+///   title        24sp bold, line box starts 29dp from the frame top
+///   search bar   360 x 48 at (17, 79)           #EEE7E7, 10dp corners
 ///   map          362 x 387 at (16, 131)         4dp below the search bar
-///   panel        393 x 204 at (0, 550)          #EEE7E7, 25dp corners, 32dp below the map
-///     "Destination"  15sp SemiBold #5D5D5D, x = 20, 16dp from the panel top
-///     hint           10sp Bold #5D5D5D, x = 78.5, 64dp from the panel top
-///     Route button   165 x 48 #0720C0, 98dp from the panel top
-///     footer text    10sp Bold #5D5D5D, centred, 170dp from the panel top
+///   panel        362 x 229 at (16, 528)         #EEE7E7, 26dp corners, 10dp below the map
+///     "From:" row    field 165 x 24 at (114, 560)   white pill, 8sp bold #5D5D5D
+///     "To:" row      field 165 x 24 at (114, 597)   white pill, 8sp bold #5D5D5D
+///     Route button   165 x 48 at (116, 644)         #0720C0, 24sp bold white
+///     footer text    10sp bold #5D5D5D, centred, 186dp from the panel top
 ///
 /// Selecting a destination (as the Figma copy says: "Tap a destination to select
-/// it"): tap the map near a destination, or type its name in the search bar and
-/// submit. The selected zone's pathway nodes are highlighted on the graph.
+/// it, then route."): tap the map near a destination, or type its name in the
+/// search bar and submit. The selected zone's pathway nodes are highlighted on
+/// the graph and its name is shown in the "To:" field.
 ///
 /// The bottom navigation bar belongs to the app shell, not this screen.
-///
-/// Data gap: the current-location marker follows the Figma position
-/// ([_kLocationMarker], in map-canvas fractions) and is NOT derived from GPS. Set
-/// [_kShowIllustrativeLocation] to false to hide it (e.g. if the map already
-/// draws one).
 library;
 
 import 'package:collection/collection.dart';
@@ -52,16 +48,11 @@ class _QuickAccessTokens {
   static const Color text = Colors.black;
   static const Color mapFrame = Color(0xFFD9D9D9); // behind the graph (roads)
   static const Color blue = Color(0xFF0720C0); // Route button, node highlight
-  static const Color markerDot = Color(0xFF0020EE);
-  static const Color markerHalo = Color(0xFF8AF2FE);
 }
 
-/// Set to false to hide the Figma-positioned current-location marker.
-const bool _kShowIllustrativeLocation = true;
-
-/// Marker centre as a fraction of the 362 x 387 map canvas:
-/// (200 - 16, 265 - 131) / (362, 387) in the Figma frame.
-const Offset _kLocationMarker = Offset(184 / 362, 134 / 387);
+/// Figma copy for the From / To fields (kept verbatim, including "desire").
+const String _kCurrentLocationText = 'Your current location';
+const String _kDestinationPlaceholder = 'Your desire location';
 
 /// Max distance (map-canvas dp) between a tap and a zone node for the tap to
 /// select that zone.
@@ -219,7 +210,7 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
                 style: TextStyle(
                   color: _QuickAccessTokens.text,
                   fontSize: 24,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   height: 1.2,
                 ),
               ),
@@ -247,14 +238,19 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
                 child: _buildMap(service, zones, selectedZone),
               ),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 10),
 
-            // Destination panel: 393 x 204
-            _DestinationPanel(
-              onRoute: () => _onRoute(service, zones),
-              routeLabel: selectedZone == null
-                  ? 'Route'
-                  : 'Route to ${selectedZone.displayName}',
+            // From / To / Route panel: 362 x 229 at x = 16
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 15, 0),
+              child: _RoutePanel(
+                fromText: _kCurrentLocationText,
+                toText: selectedZone?.displayName ?? _kDestinationPlaceholder,
+                onRoute: () => _onRoute(service, zones),
+                routeLabel: selectedZone == null
+                    ? 'Route'
+                    : 'Route to ${selectedZone.displayName}',
+              ),
             ),
           ],
         ),
@@ -312,35 +308,6 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
                     ),
                   ),
                 ),
-                if (_kShowIllustrativeLocation)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: AnimatedBuilder(
-                        animation: _controller,
-                        builder: (context, _) {
-                          // Follow the map's zoom / pan.
-                          final scenePoint = Offset(
-                            _kLocationMarker.dx * size.width,
-                            _kLocationMarker.dy * size.height,
-                          );
-                          final p = MatrixUtils.transformPoint(
-                            _controller.value,
-                            scenePoint,
-                          );
-                          return Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Positioned(
-                                left: p.dx - 15,
-                                top: p.dy - 15,
-                                child: const _LocationMarker(),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                    ),
-                  ),
               ],
             );
           },
@@ -354,8 +321,8 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
 // Helper widgets
 // -----------------------------------------------------------------------
 
-/// Search bar: 360 x 48dp, #EEE7E7, 12dp corners. 18dp icon centred 19dp from
-/// the left edge, 16sp hint starting 44dp from the left edge (#5D5D5D).
+/// Search bar: 360 x 48dp, #EEE7E7, 10dp corners. 16dp icon centred 18.75dp
+/// from the left edge, 16sp hint starting 43.5dp from the left edge (#5D5D5D).
 class _SearchBar extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -377,13 +344,13 @@ class _SearchBar extends StatelessWidget {
       height: 48,
       decoration: BoxDecoration(
         color: _QuickAccessTokens.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         children: [
-          const SizedBox(width: 10),
-          const Icon(Icons.search, size: 18, color: _QuickAccessTokens.grey),
-          const SizedBox(width: 16),
+          const SizedBox(width: 10.75),
+          const Icon(Icons.search, size: 16, color: _QuickAccessTokens.grey),
+          const SizedBox(width: 16.5),
           Expanded(
             child: TextField(
               controller: controller,
@@ -415,67 +382,59 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
-/// Destination panel: 393 x 204dp, #EEE7E7, 25dp corners.
-class _DestinationPanel extends StatelessWidget {
+/// From / To / Route panel: 362 x 229dp, #EEE7E7, 26dp corners.
+///
+/// Vertical rhythm (dp from the panel top): From field 32 -> 56, To field
+/// 69 -> 93, Route button 116 -> 164, footer line box 186 -> 198.
+class _RoutePanel extends StatelessWidget {
+  final String fromText;
+  final String toText;
   final VoidCallback onRoute;
   final String routeLabel;
 
-  const _DestinationPanel({required this.onRoute, required this.routeLabel});
+  const _RoutePanel({
+    required this.fromText,
+    required this.toText,
+    required this.onRoute,
+    required this.routeLabel,
+  });
 
   @override
   Widget build(BuildContext context) {
-    const hintStyle = TextStyle(
-      color: _QuickAccessTokens.grey,
-      fontSize: 10,
-      fontWeight: FontWeight.w700,
-      height: 1.2,
-    );
-
     return Container(
       width: double.infinity,
-      height: 204,
+      height: 229,
       decoration: BoxDecoration(
         color: _QuickAccessTokens.surface,
-        borderRadius: BorderRadius.circular(25),
+        borderRadius: BorderRadius.circular(26),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(height: 15.5),
-          const Padding(
-            padding: EdgeInsets.only(left: 20),
-            child: Text(
-              'Destination',
-              style: TextStyle(
-                color: _QuickAccessTokens.grey,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                height: 1.2,
-              ),
-            ),
-          ),
-          const SizedBox(height: 30.5),
-          // Figma copy, kept verbatim (including "will be highlights").
-          const Padding(
-            padding: EdgeInsets.only(left: 78.5, right: 8),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Select a destination, your pathway will be highlights.',
-                maxLines: 1,
-                style: hintStyle,
+          const SizedBox(height: 32),
+          _FieldRow(label: 'From:', value: fromText, textInset: 11),
+          const SizedBox(height: 13),
+          _FieldRow(label: 'To:', value: toText, textInset: 13),
+          const SizedBox(height: 23),
+          // Figma: button spans x 116 -> 281 (panel x 100 -> 265).
+          Padding(
+            padding: const EdgeInsets.only(left: 100, right: 97),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 165),
+                child: _RouteButton(onTap: onRoute, semanticLabel: routeLabel),
               ),
             ),
           ),
           const SizedBox(height: 22),
-          Center(child: _RouteButton(onTap: onRoute, semanticLabel: routeLabel)),
-          const SizedBox(height: 24),
-          const Center(
-            child: Text(
-              'Tap a destination to select it, then route.',
-              maxLines: 1,
-              style: hintStyle,
+          const Text(
+            'Tap a destination to select it, then route.',
+            maxLines: 1,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: _QuickAccessTokens.grey,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              height: 1.2,
             ),
           ),
         ],
@@ -484,7 +443,72 @@ class _DestinationPanel extends StatelessWidget {
   }
 }
 
-/// Route button: 165 x 48dp, #0720C0, 24sp ExtraBold white label.
+/// "From:" / "To:" row: 11sp bold black label at x = 51 (panel), then a 165 x
+/// 24dp white pill (x 98 -> 263) holding 8sp bold #5D5D5D text. Read-only:
+/// the destination is chosen on the map / search bar.
+class _FieldRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final double textInset;
+
+  const _FieldRow({
+    required this.label,
+    required this.value,
+    required this.textInset,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const SizedBox(width: 51),
+        SizedBox(
+          width: 47,
+          child: Text(
+            label,
+            maxLines: 1,
+            style: const TextStyle(
+              color: _QuickAccessTokens.text,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              height: 1.2,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Semantics(
+            label: '$label $value',
+            excludeSemantics: true,
+            child: Container(
+              height: 24,
+              padding: EdgeInsets.only(left: textInset, right: 8),
+              alignment: Alignment.centerLeft,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.all(Radius.circular(12)),
+              ),
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: _QuickAccessTokens.grey,
+                  fontSize: 8,
+                  fontWeight: FontWeight.w700,
+                  height: 1.2,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 99),
+      ],
+    );
+  }
+}
+
+/// Route button: 165 x 48dp, #0720C0, 24sp bold white label (Figma sets the
+/// label ~2.5dp right of the button's centre).
 class _RouteButton extends StatelessWidget {
   final VoidCallback onTap;
   final String semanticLabel;
@@ -505,54 +529,22 @@ class _RouteButton extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: const SizedBox(
-            width: 165,
+            width: double.infinity,
             height: 48,
             child: Center(
-              child: Text(
-                'Route',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  height: 1.0,
+              child: Padding(
+                padding: EdgeInsets.only(left: 5),
+                child: Text(
+                  'Route',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    height: 1.0,
+                  ),
                 ),
               ),
-            ),         
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Current-location marker: 30dp cyan halo, 16dp white ring, 10dp blue dot.
-class _LocationMarker extends StatelessWidget {
-  const _LocationMarker();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 30,
-      height: 30,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        color: _QuickAccessTokens.markerHalo,
-        shape: BoxShape.circle,
-      ),
-      child: Container(
-        width: 16,
-        height: 16,
-        alignment: Alignment.center,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          shape: BoxShape.circle,
-        ),
-        child: Container(
-          width: 10,
-          height: 10,
-          decoration: const BoxDecoration(
-            color: _QuickAccessTokens.markerDot,
-            shape: BoxShape.circle,
+            ),
           ),
         ),
       ),
