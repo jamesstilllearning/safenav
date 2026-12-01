@@ -12,6 +12,12 @@
 ///   line with destination marker, bottom sheet with "6 mins · 20 m", the
 ///   accessible-route checkbox and a blue "Start" button.
 ///
+/// Navigate (1) idle state follows the latest Figma reference (393 x 852 frame,
+/// all sizes measured from the exported 2x image): white page, 24sp bold title,
+/// 360 x 48 search bar, 174 x 39 "EARIST CAVITE CAMPUS" chip, 342 x 218 map card
+/// (the interactive campus map) and a 139 x 45 "Quick access" pill. The pill is
+/// a button: it opens the Quick Access screen ([AppRoutes.quickAccessRoute]).
+///
 /// Quick-access buttons resolve to real destinations from the parsed campus map
 /// data (buildings + rooms with real-world coordinates). No mock data is used.
 /// The accessible-route preference is stored in [navigationPreferencesProvider].
@@ -24,7 +30,6 @@
 /// implemented (the floor chips are local UI state only).
 library;
 
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -62,6 +67,14 @@ class _NavTokens {
   static const Color marker = Color(0xFF0020EE); // destination marker, selected chip
   static const Color floorGround = Color(0xFFFFF4F4);
 
+  // Navigate (1) idle-state tokens (sampled from the Figma export)
+  static const Color background = Colors.white;
+  static const Color surface = Color(0xFFEEE7E7); // search bar + Quick access pill
+  static const Color campusChip = Color(0xFFD9D9D9);
+  static const Color mapCardFill = Color(0xFFFFFFF5);
+  static const Color mapBorder = Color(0xFFCCFAFF); // 1dp border of card + pill
+  static const Color idleGrey = Color(0xFF5D5D5D); // hint, search icon, "Quick access"
+
   /// Figma frame size; overlay coordinates are expressed in this space and
   /// scaled to the rendered map area.
   static const double frameWidth = 393;
@@ -94,22 +107,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
-  // Map transformation controller for zoom / pan / recenter on the campus illustration.
+  // Map transformation controller for zoom / pan / recenter on the campus map.
   final TransformationController _mapController = TransformationController();
 
   // Floor selection state for route preview (Figma Navigate 2: chips 3 / 2 / 1 / G).
-  // Local UI state only — the campus illustration is a single static image so
+  // Local UI state only — the campus map is a single static image so
   // per-floor map switching is not yet implemented.
   String _selectedFloor = '1';
-
-  // Quick-access destinations that resolve to real campus data via the search
-  // provider (buildings use real centroids; rooms fall back to building centroid).
-  static const List<_QuickAccessItem> _quickAccessItems = [
-    _QuickAccessItem(label: 'Library', query: 'library'),
-    _QuickAccessItem(label: 'OSA', query: 'osa'),
-    _QuickAccessItem(label: 'Canteen', query: 'canteen'),
-    _QuickAccessItem(label: 'Clinic', query: 'clinic'),
-  ];
 
   @override
   void dispose() {
@@ -157,10 +161,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   // Shared header: "Navigate" title (Figma shows it on both screens)
   // -----------------------------------------------------------------------
 
-  Widget _buildTitle() {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-      child: Text(
+  Widget _buildTitle({double top = 16}) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, top, 16, 0),
+      child: const Text(
         'Navigate',
         style: TextStyle(
           color: _NavTokens.text,
@@ -177,153 +181,129 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   // -----------------------------------------------------------------------
 
   Widget _buildDestinationSelection(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _NavTokens.mapBackground,
-      resizeToAvoidBottomInset: false,
-      body: Stack(
-        children: [
-          // Campus map illustration - full-bleed background (Figma Navigate 1)
-          Positioned.fill(child: _CampusMap(controller: _mapController)),
+    // Figma title line box starts 29dp from the frame top. The frame has no
+    // status bar, so offset from the system inset (min 24dp = Android status bar).
+    final safeTop = MediaQuery.paddingOf(context).top;
+    final titleTop = (safeTop < 24 ? 24.0 : safeTop) + 5;
 
-          // Title + floating search bar
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              bottom: false,
+    return Scaffold(
+      backgroundColor: _NavTokens.background,
+      resizeToAvoidBottomInset: false,
+      body: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.only(bottom: 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildTitle(top: titleTop), // text 24sp, line box 28.8dp
+            const SizedBox(height: 21.2), // search bar top = title top + 50
+            Padding(
+              padding: const EdgeInsets.fromLTRB(17, 0, 16, 0), // 360dp wide
+              child: _buildSearchField(),
+            ),
+            const SizedBox(height: 80),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(25, 0, 26, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        Expanded(child: _buildTitle()),
-                        const SizedBox(width: 12),
-                        _buildRecenterButton(),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _buildSearchField(),
+                  const _CampusLabelChip(label: 'EARIST CAVITE CAMPUS'),
+                  const SizedBox(height: 7),
+                  _buildCampusMapCard(),
+                  const SizedBox(height: 7),
+                  _QuickAccessPill(
+                    onTap: () => context.push(AppRoutes.quickAccessRoute),
                   ),
                 ],
               ),
             ),
-          ),
-
-          // Quick access bottom sheet
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: _buildQuickAccessSheet(context),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSearchField() {
-    const radius = BorderRadius.all(Radius.circular(12));
-    const noBorder = OutlineInputBorder(borderRadius: radius, borderSide: BorderSide.none);
-
-    return SizedBox(
-      height: 50,
-      child: TextField(
-        controller: _searchController,
-        focusNode: _searchFocus,
-        textInputAction: TextInputAction.search,
-        cursorColor: _NavTokens.text,
-        style: const TextStyle(color: _NavTokens.text, fontSize: 16),
-        decoration: InputDecoration(
-          filled: true,
-          fillColor: Colors.white,
-          hintText: 'Search room, building, or facility',
-          hintStyle: const TextStyle(color: _NavTokens.hint, fontSize: 16),
-          prefixIcon: const Icon(Icons.search, color: Color(0xFF444444), size: 20),
-          suffixIcon: _searchController.text.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(Icons.clear, color: Color(0xFF444444), size: 20),
-                  tooltip: 'Clear search',
-                  onPressed: () {
-                    _searchController.clear();
-                    ref.read(searchQueryProvider.notifier).state = '';
-                    _searchFocus.unfocus();
-                    setState(() {});
-                  },
-                )
-              : null,
-          contentPadding: const EdgeInsets.symmetric(vertical: 14),
-          border: noBorder,
-          enabledBorder: noBorder,
-          focusedBorder: noBorder,
+          ],
         ),
-        onChanged: (value) {
-          ref.read(searchQueryProvider.notifier).state = value;
-          setState(() {}); // refresh the clear button
-        },
-        onSubmitted: (query) => _handleSearchSubmit(query),
       ),
     );
   }
 
-  Widget _buildQuickAccessSheet(BuildContext context) {
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-
-    return _BottomSheetFrame(
-      padding: EdgeInsets.fromLTRB(0, 11, 0, 26 + bottomInset),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Center(child: _SheetHandle()),
-          const SizedBox(height: 21),
-          const Padding(
-            padding: EdgeInsets.only(left: 14),
-            child: Text(
-              'Quick access',
-              style: TextStyle(
-                color: _NavTokens.quickAccessLabel,
-                fontSize: 16,
-                height: 1.2,
+  /// Map card: 342 x 218dp, 1dp #CCFAFF border, 12dp corners, holding the
+  /// interactive campus map. The recenter button sits in its top-right corner.
+  Widget _buildCampusMapCard() {
+    const radius = 12.0;
+    return AspectRatio(
+      aspectRatio: 342 / 218,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: _NavTokens.mapCardFill,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: _NavTokens.mapBorder),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(radius - 1),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: _CampusMap(
+                  controller: _mapController,
+                  backgroundColor: _NavTokens.mapCardFill,
+                ),
               ),
+              Positioned(top: 4, right: 4, child: _buildRecenterButton()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Search bar: 360 x 48dp, #EEE7E7, 12dp corners. 18dp icon centred 19dp from
+  /// the left edge, 16sp hint starting 44dp from the left edge (#5D5D5D).
+  Widget _buildSearchField() {
+    final hasText = _searchController.text.isNotEmpty;
+
+    return Container(
+      height: 48,
+      decoration: BoxDecoration(
+        color: _NavTokens.surface,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: 10),
+          const Icon(Icons.search, size: 18, color: _NavTokens.idleGrey),
+          const SizedBox(width: 16),
+          Expanded(
+            child: TextField(
+              controller: _searchController,
+              focusNode: _searchFocus,
+              textInputAction: TextInputAction.search,
+              cursorColor: _NavTokens.text,
+              style: const TextStyle(color: _NavTokens.text, fontSize: 16),
+              decoration: const InputDecoration.collapsed(
+                hintText: 'Search room, building, or facility',
+                hintStyle: TextStyle(color: _NavTokens.idleGrey, fontSize: 16),
+              ),
+              onChanged: (value) {
+                ref.read(searchQueryProvider.notifier).state = value;
+                setState(() {}); // refresh the clear button
+              },
+              onSubmitted: (query) => _handleSearchSubmit(query),
             ),
           ),
-          const SizedBox(height: 18),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 46),
-            child: Column(
-              children: [
-                for (var row = 0; row < _quickAccessItems.length; row += 2) ...[
-                  if (row > 0) const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(child: _buildQuickAccessButton(_quickAccessItems[row])),
-                      const SizedBox(width: 22),
-                      Expanded(
-                        child: row + 1 < _quickAccessItems.length
-                            ? _buildQuickAccessButton(_quickAccessItems[row + 1])
-                            : const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
+          if (hasText)
+            IconButton(
+              icon: const Icon(Icons.clear, size: 18, color: _NavTokens.idleGrey),
+              tooltip: 'Clear search',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              onPressed: () {
+                _searchController.clear();
+                ref.read(searchQueryProvider.notifier).state = '';
+                _searchFocus.unfocus();
+                setState(() {});
+              },
+            )
+          else
+            const SizedBox(width: 12),
         ],
       ),
-    );
-  }
-
-  Widget _buildQuickAccessButton(_QuickAccessItem item) {
-    return _QuickAccessButton(
-      label: item.label,
-      onTap: () => context.push(AppRoutes.quickAccessRoute),
     );
   }
 
@@ -683,25 +663,19 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
 // Helper widgets
 // -----------------------------------------------------------------------
 
-class _QuickAccessItem {
-  final String label;
-  final String query;
-
-  const _QuickAccessItem({
-    required this.label,
-    required this.query,
-  });
-}
-
-/// Full-bleed campus illustration used behind both Navigate screens.
+/// Full-bleed campus map used behind both Navigate screens.
 ///
-/// The illustration is rendered with [flutter_svg] (never a WebView) inside an
+/// The map is rendered as a PNG image (never a WebView) inside an
 /// [InteractiveViewer] so users can zoom, pan, and recentre it. [BoxFit.contain]
-/// keeps the complete illustration visible at its original proportions.
+/// keeps the complete map visible at its original proportions.
 class _CampusMap extends StatelessWidget {
   final TransformationController controller;
+  final Color backgroundColor;
 
-  const _CampusMap({required this.controller});
+  const _CampusMap({
+    required this.controller,
+    this.backgroundColor = _NavTokens.mapBackground,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -714,16 +688,16 @@ class _CampusMap extends StatelessWidget {
         builder: (context, constraints) {
           final size = constraints.biggest;
           return ColoredBox(
-            color: _NavTokens.mapBackground,
+            color: backgroundColor,
             child: SizedBox.fromSize(
               size: size,
-              child: SvgPicture.asset(
-                'assets/maps/campus_illustration.svg',
+              child: Image.asset(
+                'assets/maps/campus.png',
                 width: size.width,
                 height: size.height,
                 fit: BoxFit.contain,
                 alignment: Alignment.center,
-                errorBuilder: _buildSvgError,
+                errorBuilder: _buildImageError,
               ),
             ),
           );
@@ -732,7 +706,7 @@ class _CampusMap extends StatelessWidget {
     );
   }
 
-  Widget _buildSvgError(BuildContext context, Object error, StackTrace stackTrace) {
+  Widget _buildImageError(BuildContext context, Object error, StackTrace? stackTrace) {
     return ColoredBox(
       color: _NavTokens.mapBackground,
       child: Center(
@@ -742,12 +716,12 @@ class _CampusMap extends StatelessWidget {
             const Icon(Icons.error_outline, size: 48, color: Colors.red),
             const SizedBox(height: 8),
             Text(
-              'Campus illustration unavailable',
+              'Campus map unavailable',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 4),
             Text(
-              'The campus map illustration could not be rendered.',
+              'The campus map could not be rendered.',
               style: Theme.of(context).textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),
@@ -796,45 +770,75 @@ class _SheetHandle extends StatelessWidget {
   }
 }
 
-/// Quick-access pill button (Figma Navigate 1): grey-teal fill, black label.
-class _QuickAccessButton extends StatelessWidget {
+/// Campus label chip: 174 x 39dp, #D9D9D9, 12dp corners, 10sp medium black
+/// label starting 18.5dp from the left edge.
+class _CampusLabelChip extends StatelessWidget {
   final String label;
+
+  const _CampusLabelChip({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 174,
+      height: 39,
+      padding: const EdgeInsets.only(left: 18.5),
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(
+        color: _NavTokens.campusChip,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        style: const TextStyle(
+          color: _NavTokens.text,
+          fontSize: 10,
+          fontWeight: FontWeight.w500,
+          height: 1.2,
+        ),
+      ),
+    );
+  }
+}
+
+/// "Quick access" pill: 139 x 45dp, #EEE7E7, 1dp #CCFAFF border, 19dp corners,
+/// 16sp semibold #5D5D5D label starting 20dp from the left edge. Opens the
+/// Quick Access screen.
+class _QuickAccessPill extends StatelessWidget {
   final VoidCallback onTap;
 
-  const _QuickAccessButton({
-    required this.label,
-    required this.onTap,
-  });
+  const _QuickAccessPill({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: 'Navigate to $label',
+      label: 'Quick access',
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
-        color: _NavTokens.pill,
+        color: _NavTokens.surface,
         clipBehavior: Clip.antiAlias,
-        shape: const StadiumBorder(),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(19),
+          side: const BorderSide(color: _NavTokens.mapBorder),
+        ),
         child: InkWell(
           onTap: onTap,
-          child: SizedBox(
-            height: 44,
-            child: Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: const TextStyle(
-                      color: _NavTokens.text,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
+          child: Container(
+            width: 139,
+            height: 45,
+            padding: const EdgeInsets.only(left: 20),
+            alignment: Alignment.centerLeft,
+            child: const Text(
+              'Quick access',
+              maxLines: 1,
+              style: TextStyle(
+                color: _NavTokens.idleGrey,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                height: 1.2,
               ),
             ),
           ),

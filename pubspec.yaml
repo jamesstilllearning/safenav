@@ -105,7 +105,7 @@ flutter:
     - assets/config/gcp_config.example.json
     - assets/config/gcp_config.schema.json
     - assets/threejs/digital_twin_scene.html
-    - assets/maps/campus_illustration.svg
+    - assets/maps/campus.png
     - assets/maps/navigation_graph.svg
     - assets/maps/navigation/edge_mapping.json
     - assets/maps/navigation/graph_validation_report.json
