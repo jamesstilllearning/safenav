@@ -7,7 +7,7 @@
 /// - "Hold for 3 seconds to activate" instruction below button
 /// - "Call for help" section with 4 service buttons:
 ///   Fire Station, Hospital, Police Station, Campus Security
-/// - Bottom action sheet: "Send Alert" (red) + "Enter evacuation route" (blue)
+/// - Grey bottom panel: "Send Alert" (red) + "Enter evacuation route" (blue)
 ///
 /// Layout tokens (colors/sizes) were sampled from the Figma frame; see
 /// [_EmergencyTokens]. Text sizes, paddings and radii were re-measured against
@@ -23,6 +23,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -81,7 +82,9 @@ class _EmergencyScreenContent extends ConsumerWidget {
   }
 }
 
-/// Design tokens sampled from the Figma "Emergency (1)" frame.
+/// Design tokens measured from the Figma "Emergency (1)" frame (786 x 1704 px
+/// export = 393 x 852 dp @2x) and the SOS confirmation pop-up (452 x 492 px
+/// export = 226 x 246 dp @2x).
 class _EmergencyTokens {
   const _EmergencyTokens._();
 
@@ -92,16 +95,25 @@ class _EmergencyTokens {
   static const Color hospital = Color(0xFF0B3A38);
   static const Color police = Color(0xFF0E27CE);
   static const Color campus = Color(0xFF522E6B);
-  static const Color sheet = Colors.white;
-  static const Color sheetHandle = Color(0xFF5D5D5D);
+  static const Color panel = Color(0xFF5D5D5D);
 
   static const Color callBorder = Color(0xFFDBDBDB);
   static const Color callSubtitle = Color(0xFFD9D9D9);
 
+  // SOS confirmation pop-up.
+  static const Color dialogBackground = Color(0xFF1E1E1E);
+  static const Color dialogTitle = Color(0xFFCCFAFF);
+  static const Color dialogBody = Color(0xFFC4D6D8);
+  static const Color dialogAction = Color(0xFFC62828);
+
   static const double sosDiameter = 150;
   static const double sheetButtonHeight = 55;
   static const double sheetButtonMaxWidth = 269;
-  static const double callButtonHeight = 42.5;
+  static const double callButtonHeight = 43;
+
+  /// Baseline offset (as a fraction of font size) of a single line set with
+  /// `height: 1.0` and even leading, assuming Inter's ascent/descent.
+  static const double baselineFactor = 0.8635;
 }
 
 /// Main emergency screen content
@@ -113,9 +125,13 @@ class EmergencyMainScreen extends ConsumerStatefulWidget {
 }
 
 class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   Timer? _holdTimer;
   late final AnimationController _holdProgressController;
+  // SOS button: continuous beating pulse with shining red edges.
+  late final AnimationController _beatController;
+  late final AnimationController _shineController;
+  late final Animation<double> _pulseAnimation;
   bool _evacuationRouteNavigating = false;
 
   @override
@@ -125,12 +141,26 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
       duration: const Duration(seconds: 3),
       vsync: this,
     );
+    _beatController = AnimationController(
+      duration: const Duration(milliseconds: 1500),
+      vsync: this,
+    )..repeat(reverse: true);
+    _shineController = AnimationController(
+      duration: const Duration(milliseconds: 900),
+      vsync: this,
+    )..repeat();
+    _pulseAnimation = CurvedAnimation(
+      parent: _beatController,
+      curve: Curves.easeInOut,
+    );
   }
 
   @override
   void dispose() {
     _holdTimer?.cancel();
     _holdProgressController.dispose();
+    _beatController.dispose();
+    _shineController.dispose();
     super.dispose();
   }
 
@@ -261,6 +291,15 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
   Widget build(BuildContext context) {
     final sosState = ref.watch(sosActivationStateProvider);
     final contactsAsync = ref.watch(campusServiceContactsStreamProvider);
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+
+    // Responsive scale. The Figma "Emergency (1)" frame is 393 x 852 dp.
+    // On taller screens the layout keeps its measured size; on shorter
+    // screens everything shrinks proportionally, so the screen always fits
+    // without scrolling.
+    final scaleX = (size.width / 393).clamp(0.88, 1.0);
+    final scaleY = ((size.height - padding.top) / 852).clamp(0.68, 1.0);
 
     return Scaffold(
       backgroundColor: _EmergencyTokens.background,
@@ -268,34 +307,23 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
         bottom: false,
         child: Column(
           children: [
-            _buildHeader(context),
-            // Scrollable middle area: never overflows on short screens, and
-            // spreads the banner / SOS / call sections on tall ones.
+            _buildHeader(context, scaleX, scaleY),
             Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                    child: IntrinsicHeight(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildSosBanner(),
-                          const SizedBox(height: 16),
-                          const Spacer(),
-                          _buildSosButtonSection(sosState),
-                          const SizedBox(height: 16),
-                          const Spacer(),
-                          _buildCallForHelp(contactsAsync),
-                          const SizedBox(height: 20),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(height: 29 * scaleY),
+                  _buildSosBanner(scaleX, scaleY),
+                  SizedBox(height: 24 * scaleY),
+                  _buildSosButtonSection(sosState, scaleY),
+                  SizedBox(height: 35.5 * scaleY),
+                  _buildCallForHelp(contactsAsync, scaleX, scaleY),
+                  SizedBox(height: 39 * scaleY),
+                  const Spacer(),
+                ],
               ),
             ),
-            _buildBottomSheet(context),
+            _buildBottomPanel(context, scaleX, scaleY),
           ],
         ),
       ),
@@ -303,29 +331,39 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
   }
 
   // -----------------------------------------------------------------------
-  // Header: "Emergency" title + info icon
+  // Header: "Emergency" title (24 bold, left 16, top 29) + info icon
   // -----------------------------------------------------------------------
 
-  Widget _buildHeader(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-      child: Row(
+  Widget _buildHeader(BuildContext context, double scaleX, double scaleY) {
+    return SizedBox(
+      height: 65 * scaleY,
+      child: Stack(
         children: [
-          const Expanded(
+          Positioned(
+            left: 16 * scaleX,
+            top: 29 * scaleY,
             child: Text(
               'Emergency',
               style: TextStyle(
                 color: Colors.white,
-                fontSize: 24,
+                fontSize: 24 * scaleY,
                 fontWeight: FontWeight.w700,
                 height: 1.2,
               ),
             ),
           ),
-          IconButton(
-            onPressed: () => _showSafetyInfoDialog(context),
-            tooltip: 'Safety Information',
-            icon: const Icon(Icons.info_outline, color: Colors.white, size: 22),
+          // Icon centre in Figma: (359.75, 40.75).
+          Positioned(
+            right: 9.25 * scaleX,
+            top: 16.75 * scaleY,
+            width: 48 * scaleX,
+            height: 48 * scaleY,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              onPressed: () => _showSafetyInfoDialog(context),
+              tooltip: 'Safety Information',
+              icon: const Icon(Icons.info_outline, color: Colors.white, size: 22),
+            ),
           ),
         ],
       ),
@@ -333,39 +371,39 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
   }
 
   // -----------------------------------------------------------------------
-  // SOS Warning Banner (red, white 1px border, centered text)
+  // SOS Warning Banner (red, 10dp radius, no border)
   // -----------------------------------------------------------------------
 
-  Widget _buildSosBanner() {
+  Widget _buildSosBanner(double scaleX, double scaleY) {
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.symmetric(horizontal: 16),
+      // Figma: x 16 -> 378, y 94 -> 189.
+      margin: EdgeInsets.fromLTRB(16 * scaleX, 0, 15 * scaleX, 0),
       // 29dp side padding reproduces the Figma line breaks:
       // "...to immediately / call the campus security and emergency /
       // services with your location."
-      padding: const EdgeInsets.fromLTRB(29, 10, 29, 9),
+      padding: EdgeInsets.fromLTRB(29 * scaleX, 11 * scaleY, 29 * scaleX, 10 * scaleY),
       decoration: BoxDecoration(
         color: _EmergencyTokens.sosRed,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white, width: 1),
+        borderRadius: BorderRadius.circular(10 * scaleY),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: const [
-          // Figma places the title row ~9dp left of the banner centre.
+        children: [
+          // Figma places the title row ~10dp left of the banner centre.
           Padding(
-            padding: EdgeInsets.only(right: 18),
+            padding: EdgeInsets.only(right: 19.5 * scaleX),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.warning_amber_outlined, color: Colors.black, size: 16),
-                SizedBox(width: 8),
+                Icon(Icons.warning_amber_outlined, color: Colors.black, size: 16 * scaleY),
+                SizedBox(width: 8 * scaleX),
                 Flexible(
                   child: Text(
                     'Emergency SOS',
                     style: TextStyle(
                       color: Colors.black,
-                      fontSize: 16,
+                      fontSize: 16 * scaleY,
                       fontWeight: FontWeight.w700,
                       height: 1.2,
                     ),
@@ -374,13 +412,13 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
               ],
             ),
           ),
-          SizedBox(height: 3),
+          SizedBox(height: 3 * scaleY),
           Text(
             'Hold the button for 3 seconds to immediately call the campus security and emergency services with your location.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Colors.black,
-              fontSize: 14,
+              fontSize: 14 * scaleY,
               fontWeight: FontWeight.w300,
               height: 1.23,
             ),
@@ -391,37 +429,79 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
   }
 
   // -----------------------------------------------------------------------
-  // SOS Button + hold instruction
+  // SOS Button (150dp, no border) + hold instruction
   // -----------------------------------------------------------------------
 
-  Widget _buildSosButtonSection(SosActivationState sosState) {
+  Widget _buildSosButtonSection(SosActivationState sosState, double scaleY) {
     final holdProgress = sosState.holdProgress;
     final showProgress = sosState.isConfirming && holdProgress > 0 && holdProgress < 100;
     final busy = !(sosState.isIdle || sosState.isError || sosState.isConfirming);
-    const diameter = _EmergencyTokens.sosDiameter;
+    const baseDiameter = _EmergencyTokens.sosDiameter;
+    final diameter = baseDiameter * scaleY;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          width: diameter + 24,
-          height: diameter + 24,
+        // The box reserves room for the beating glow and shining edge so the
+        // layout never shifts while the button pulses.
+        SizedBox.fromSize(
+          size: Size.square(diameter * 1.3),
           child: Stack(
+            clipBehavior: Clip.none,
             alignment: Alignment.center,
             children: [
-              // Hold progress ring (only while holding)
               if (showProgress)
-                SizedBox(
-                  width: diameter + 16,
-                  height: diameter + 16,
+                Positioned(
+                  left: -8 * scaleY,
+                  top: -8 * scaleY,
+                  right: -8 * scaleY,
+                  bottom: -8 * scaleY,
                   child: CircularProgressIndicator(
                     value: holdProgress / 100,
-                    strokeWidth: 5,
+                    strokeWidth: 5 * scaleY,
                     backgroundColor: Colors.white24,
                     valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
                     strokeCap: StrokeCap.round,
                   ),
                 ),
+
+              // Beating red glow behind the button.
+              AnimatedBuilder(
+                animation: _beatController,
+                builder: (context, _) {
+                  final pulse = _pulseAnimation.value; // 0 -> 1 -> 0
+                  return Container(
+                    width: diameter * 1.25,
+                    height: diameter * 1.25,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: _EmergencyTokens.sosRed.withValues(
+                            alpha: 0.30 + 0.30 * pulse,
+                          ),
+                          blurRadius: (12 + 24 * pulse) * scaleY,
+                          spreadRadius: (4 + 6 * pulse) * scaleY,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+
+              // Shining edge: a bright light sweeping around the button.
+              AnimatedBuilder(
+                animation: _shineController,
+                builder: (context, _) => Transform.rotate(
+                  angle: _shineController.value * 2 * pi,
+                  child: SizedBox.fromSize(
+                    size: Size.square(diameter + 20 * scaleY),
+                    child: Center(
+                      child: _SosShineEdge(diameter: diameter),
+                    ),
+                  ),
+                ),
+              ),
 
               // SOS button: 3-second press-and-hold. Assistive tech users get a
               // direct activate action that opens the confirmation dialog.
@@ -434,58 +514,49 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
                   onTapDown: (_) => _startSosHold(),
                   onTapUp: (_) => _cancelSosHold(),
                   onTapCancel: _cancelSosHold,
-                  child: AnimatedScale(
-                    scale: showProgress ? 0.96 : 1.0,
-                    duration: const Duration(milliseconds: 150),
-                    child: Opacity(
-                      opacity: busy ? 0.6 : 1.0,
-                      child: Container(
-                        width: diameter,
-                        height: diameter,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: _EmergencyTokens.sosRed,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1),
-                        ),
-                        child: const Text(
-                          'SOS',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 32,
-                            fontWeight: FontWeight.w700,
-                            height: 1.0,
-                          ),
-                        ),
-                      ),
-                    ),
+                  child: AnimatedBuilder(
+                    animation: _beatController,
+                    builder: (context, _) {
+                      final scale = showProgress
+                          ? 0.96
+                          : 1.0 + 0.06 * _pulseAnimation.value;
+                      return Transform.scale(
+                        scale: scale,
+                        child: _SosButtonFace(diameter: diameter, scaleY: scaleY),
+                      );
+                    },
                   ),
                 ),
               ),
             ],
           ),
         ),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: showProgress
-              ? Text(
-                  'Hold for ${(3 - holdProgress / 100 * 3).toStringAsFixed(1)}s...',
-                  key: const ValueKey('progress'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
+        SizedBox(height: 10 * scaleY),
+        // Figma centres this caption ~4dp right of the screen centre.
+        Padding(
+          padding: EdgeInsets.only(left: 8 * scaleY),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: showProgress
+                ? Text(
+                    'Hold for ${(3 - holdProgress / 100 * 3).toStringAsFixed(1)}s...',
+                    key: const ValueKey('progress'),
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14 * scaleY,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  )
+                : Text(
+                    'Hold for 3 seconds to activate',
+                    key: const ValueKey('instruction'),
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14 * scaleY,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
-                )
-              : const Text(
-                  'Hold for 3 seconds to activate',
-                  key: ValueKey('instruction'),
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
+          ),
         ),
       ],
     );
@@ -495,39 +566,43 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
   // "Call for help" section (title + subtitle + 2x2 service buttons)
   // -----------------------------------------------------------------------
 
-  Widget _buildCallForHelp(AsyncValue<List<CampusServiceContact>> contactsAsync) {
-    // Figma: content starts 24dp from the left and ends 16dp from the right.
+  Widget _buildCallForHelp(
+    AsyncValue<List<CampusServiceContact>> contactsAsync,
+    double scaleX,
+    double scaleY,
+  ) {
+    // Figma: content starts 24dp from the left and ends ~18dp from the right.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 0, 16, 0),
+      padding: EdgeInsets.fromLTRB(24 * scaleX, 0, 18 * scaleX, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
+          Text(
             'Call for help',
             style: TextStyle(
               color: Colors.white,
-              fontSize: 16,
+              fontSize: 16 * scaleY,
               fontWeight: FontWeight.w500,
               height: 1.2,
             ),
           ),
-          const SizedBox(height: 1),
-          const Text(
+          SizedBox(height: 1 * scaleY),
+          Text(
             'Your location is sent in every call',
             style: TextStyle(
               color: _EmergencyTokens.callSubtitle,
-              fontSize: 10,
+              fontSize: 10 * scaleY,
               fontWeight: FontWeight.w500,
               height: 1.2,
             ),
           ),
-          const SizedBox(height: 11),
+          SizedBox(height: 11 * scaleY),
           contactsAsync.when(
-            data: _buildCallGrid,
+            data: (contacts) => _buildCallGrid(contacts, scaleX, scaleY),
             // Keep the grid's layout while loading; buttons stay disabled
             // until a matching active contact is available.
-            loading: () => _buildCallGrid(const []),
+            loading: () => _buildCallGrid([], scaleX, scaleY),
             error: (error, _) => _buildErrorContacts(
               context,
               error.toString(),
@@ -539,7 +614,11 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
     );
   }
 
-  Widget _buildCallGrid(List<CampusServiceContact> contacts) {
+  Widget _buildCallGrid(
+    List<CampusServiceContact> contacts,
+    double scaleX,
+    double scaleY,
+  ) {
     // Match buttons by the `type` field stored in Firestore:
     // fire → Fire Station, hospital → Hospital, police → Police Station,
     // security → Campus Security.
@@ -548,7 +627,7 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
     final policeStation = _findByType(contacts, 'police');
     final campusSecurity = _findByType(contacts, 'security');
 
-    const columnGap = SizedBox(width: 15);
+    final columnGap = SizedBox(width: 15 * scaleX);
 
     return Column(
       children: [
@@ -558,9 +637,13 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
               child: _callButton(
                 'Fire Station',
                 'Fireman',
-                Icons.local_fire_department_outlined,
+                const Icon(Icons.local_fire_department_outlined, color: Colors.white, size: 16),
+                const Size(16, 16),
                 _EmergencyTokens.fire,
+                _CallButtonLayout.fire,
                 fireStation,
+                scaleX,
+                scaleY,
               ),
             ),
             columnGap,
@@ -568,23 +651,31 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
               child: _callButton(
                 'Hospital',
                 'Nurse',
-                Icons.medical_services_outlined,
+                const Icon(Icons.medical_services_outlined, color: Colors.white, size: 13),
+                const Size(13, 13),
                 _EmergencyTokens.hospital,
+                _CallButtonLayout.hospital,
                 hospital,
+                scaleX,
+                scaleY,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        SizedBox(height: 13.5 * scaleY),
         Row(
           children: [
             Expanded(
               child: _callButton(
                 'Police Station',
                 'Police',
-                Icons.local_police_outlined,
+                const Icon(Icons.local_police_outlined, color: Colors.white, size: 16),
+                const Size(16, 16),
                 _EmergencyTokens.police,
+                _CallButtonLayout.police,
                 policeStation,
+                scaleX,
+                scaleY,
               ),
             ),
             columnGap,
@@ -592,9 +683,13 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
               child: _callButton(
                 'Campus Security',
                 'Security',
-                Icons.security,
+                const _CampusSecurityGlyph(),
+                const Size(8.5, 10.5),
                 _EmergencyTokens.campus,
+                _CallButtonLayout.campus,
                 campusSecurity,
+                scaleX,
+                scaleY,
               ),
             ),
           ],
@@ -617,9 +712,13 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
   Widget _callButton(
     String label,
     String defaultRole,
-    IconData icon,
+    Widget glyph,
+    Size glyphSize,
     Color color,
+    _CallButtonLayout layout,
     CampusServiceContact? contact,
+    double scaleX,
+    double scaleY,
   ) {
     final available = contact != null && contact.isActive;
     final role = contact != null && contact.role.trim().isNotEmpty
@@ -631,76 +730,75 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
       label: label,
       role: role,
       phone: phone,
-      icon: icon,
+      glyph: glyph,
+      glyphSize: glyphSize,
       color: color,
+      layout: layout,
       isAvailable: available,
+      scaleX: scaleX,
+      scaleY: scaleY,
       onCall: available ? () => _makePhoneCall(contact.phoneNumber) : null,
     );
   }
 
   // -----------------------------------------------------------------------
-  // Bottom sheet: handle + Send Alert (red) + Enter evacuation route (blue)
+  // Bottom panel: grey rounded container with Send Alert (red) and
+  // Enter evacuation route (blue). Figma: x 24 -> 374, y 606 -> 756.
   // -----------------------------------------------------------------------
 
-  Widget _buildBottomSheet(BuildContext context) {
+  Widget _buildBottomPanel(BuildContext context, double scaleX, double scaleY) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        color: _EmergencyTokens.sheet,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: EdgeInsets.fromLTRB(24, 7, 24, 24 + bottomInset),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 22,
-            height: 3,
-            decoration: BoxDecoration(
-              color: _EmergencyTokens.sheetHandle,
-              borderRadius: BorderRadius.circular(2),
+    return Padding(
+      // 21dp between the panel and the bottom navigation bar in Figma.
+      padding: EdgeInsets.fromLTRB(24 * scaleX, 0, 19 * scaleX, 21 * scaleY + bottomInset),
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.fromLTRB(42.5 * scaleX, 16 * scaleY, 38.5 * scaleX, 13 * scaleY),
+        decoration: BoxDecoration(
+          color: _EmergencyTokens.panel,
+          borderRadius: BorderRadius.circular(24 * scaleY),
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: _EmergencyTokens.sheetButtonMaxWidth * scaleX,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _SheetActionButton(
+                  label: 'Send Alert',
+                  color: _EmergencyTokens.sosRed,
+                  semanticLabel: 'Send emergency alert',
+                  scaleX: scaleX,
+                  scaleY: scaleY,
+                  // Figma sets this label ~3dp below the button's centre.
+                  labelOffsetY: 3 * scaleY,
+                  onPressed: _showConfirmationDialog,
+                ),
+                SizedBox(height: 11 * scaleY),
+                _SheetActionButton(
+                  label: 'Enter evacuation route',
+                  color: _EmergencyTokens.evacBlue,
+                  semanticLabel: 'Enter evacuation route',
+                  scaleX: scaleX,
+                  scaleY: scaleY,
+                  onPressed: _evacuationRouteNavigating
+                      ? null
+                      : () {
+                          setState(() => _evacuationRouteNavigating = true);
+                          Navigator.pushNamed(context, '/emergency/evacuation').then((_) {
+                            if (mounted) {
+                              setState(() => _evacuationRouteNavigating = false);
+                            }
+                          });
+                        },
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 25),
-          // Figma centres the action buttons ~4dp right of the screen centre.
-          Padding(
-            padding: const EdgeInsets.only(left: 8),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: _EmergencyTokens.sheetButtonMaxWidth,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _SheetActionButton(
-                    label: 'Send Alert',
-                    color: _EmergencyTokens.sosRed,
-                    semanticLabel: 'Send emergency alert',
-                    onPressed: _showConfirmationDialog,
-                  ),
-                  const SizedBox(height: 11),
-                  _SheetActionButton(
-                    label: 'Enter evacuation route',
-                    color: _EmergencyTokens.evacBlue,
-                    semanticLabel: 'Enter evacuation route',
-                    onPressed: _evacuationRouteNavigating
-                        ? null
-                        : () {
-                            setState(() => _evacuationRouteNavigating = true);
-                            Navigator.pushNamed(context, '/emergency/evacuation').then((_) {
-                              if (mounted) {
-                                setState(() => _evacuationRouteNavigating = false);
-                              }
-                            });
-                          },
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -839,11 +937,12 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
   }
 }
 
-/// SOS Confirmation Dialog (dark theme per Figma)
+/// SOS Confirmation Dialog (Figma pop-up, 226 x 246 dp, dark).
 ///
-/// Uses a custom [Dialog] with a [Column] layout instead of [AlertDialog]
-/// to prevent overflow on small screens, keep the Cancel button centered
-/// horizontally at the bottom, and remain responsive across form factors.
+/// Not built on [Dialog]/[AlertDialog]: those force a 280dp minimum width and
+/// their own paddings, which cannot reproduce the 226dp pop-up. Layout (dp):
+/// 27 top padding, title 15 bold, 16 gap, justified body 12/15 (34 side
+/// padding), 15 gap, 33.5 tall red pill button, centred "Cancel" below.
 class _SosConfirmationDialog extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback onConfirm;
@@ -855,98 +954,121 @@ class _SosConfirmationDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Dialog(
-      backgroundColor: colorScheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.85,
-          maxHeight: MediaQuery.of(context).size.height * 0.60,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Header: icon + title
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-              child: Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded, color: colorScheme.error, size: 28),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
+    return Center(
+      child: Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        explicitChildNodes: true,
+        label: 'Activate Emergency SOS?',
+        child: Material(
+          color: _EmergencyTokens.dialogBackground,
+          // The Figma pop-up export has square corners.
+          borderRadius: BorderRadius.zero,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 226,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+            ),
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(34, 27, 34, 15),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
                       'Activate Emergency SOS?',
-                      style: textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: colorScheme.onSurface,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: _EmergencyTokens.dialogTitle,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        height: 1.2,
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Description
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-              child: Text(
-                'This will immediately alert campus security and emergency services with your current location. Your emergency contacts will also be notified.',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  height: 1.4,
+                    const SizedBox(height: 16),
+                    const Text(
+                      'This will immediately alert campus security and emergency services with your current location. Your emergency contacts will also be notified.',
+                      textAlign: TextAlign.justify,
+                      style: TextStyle(
+                        color: _EmergencyTokens.dialogBody,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        height: 1.25,
+                      ),
+                    ),
+                    const SizedBox(height: 15),
+                    Semantics(
+                      button: true,
+                      label: 'Activate emergency SOS',
+                      excludeSemantics: true,
+                      onTap: onConfirm,
+                      child: Material(
+                        color: _EmergencyTokens.dialogAction,
+                        borderRadius: BorderRadius.circular(15),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: onConfirm,
+                          child: const SizedBox(
+                            height: 33.5,
+                            child: Center(
+                              child: Text(
+                                'Activate SOS',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Semantics(
+                      button: true,
+                      label: 'Cancel',
+                      excludeSemantics: true,
+                      onTap: onCancel,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onCancel,
+                        child: const SizedBox(
+                          height: 30.4,
+                          child: Center(
+                            child: Text(
+                              'Cancel',
+                              style: TextStyle(
+                                color: _EmergencyTokens.dialogBody,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-
-            const Divider(height: 1),
-
-            // Action buttons at the bottom - Cancel centered horizontally
-            Padding(
-              padding: const EdgeInsets.all(20.0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: double.infinity,
-                    child: AppTextButton(
-                      onPressed: onCancel,
-                      label: 'Cancel',
-                      fullWidth: true,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: AppFilledButton(
-                      onPressed: onConfirm,
-                      label: 'Activate SOS',
-                      backgroundColor: colorScheme.error,
-                      foregroundColor: colorScheme.onError,
-                      fullWidth: true,
-                      semanticLabel: 'Activate emergency SOS',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Full-width pill action used in the bottom sheet (Figma: Send Alert /
-/// Enter evacuation route). 55dp tall, 8dp radius, 20sp bold white label.
+/// Pill action used in the bottom panel (Figma: Send Alert / Enter
+/// evacuation route). 55dp tall, 12dp radius, 20sp bold white label.
 class _SheetActionButton extends StatelessWidget {
   final String label;
   final Color color;
   final String semanticLabel;
+  final double scaleX;
+  final double scaleY;
+  final double labelOffsetY;
   final VoidCallback? onPressed;
 
   const _SheetActionButton({
@@ -954,6 +1076,9 @@ class _SheetActionButton extends StatelessWidget {
     required this.color,
     required this.semanticLabel,
     required this.onPressed,
+    required this.scaleX,
+    required this.scaleY,
+    this.labelOffsetY = 0,
   });
 
   @override
@@ -968,25 +1093,28 @@ class _SheetActionButton extends StatelessWidget {
         opacity: onPressed == null ? 0.6 : 1.0,
         child: Material(
           color: color,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(12 * scaleY),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
             child: SizedBox(
               width: double.infinity,
-              height: _EmergencyTokens.sheetButtonHeight,
+              height: _EmergencyTokens.sheetButtonHeight * scaleY,
               child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
+                child: Transform.translate(
+                  offset: Offset(0, labelOffsetY),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12 * scaleX),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 20 * scaleY,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
@@ -1000,17 +1128,74 @@ class _SheetActionButton extends StatelessWidget {
   }
 }
 
+/// Per-button positions measured from the Figma frame (dp, relative to the
+/// button's outer edge). The four Figma buttons are not pixel-identical to
+/// each other (icon / text / phone offsets and the Campus Security title size
+/// differ), so each button carries its own measurements.
+class _CallButtonLayout {
+  final double iconCx; // glyph centre x from the left
+  final double iconCy; // glyph centre y from the top
+  final double titleLeft;
+  final double titleSize;
+  final double titleBaseline; // y of the title baseline from the top
+  final double roleLeft;
+  final double roleBaseline; // y of the role / phone baseline from the top
+  final double phoneCxFromRight; // phone icon centre x from the right edge
+  final double phoneCy; // phone icon centre y from the top
+
+  const _CallButtonLayout({
+    required this.iconCx,
+    required this.iconCy,
+    required this.titleLeft,
+    required this.titleSize,
+    required this.titleBaseline,
+    required this.roleLeft,
+    required this.roleBaseline,
+    required this.phoneCxFromRight,
+    required this.phoneCy,
+  });
+
+  static const fire = _CallButtonLayout(
+    iconCx: 14.75, iconCy: 21.25,
+    titleLeft: 31.2, titleSize: 15, titleBaseline: 20.25,
+    roleLeft: 30.8, roleBaseline: 32,
+    phoneCxFromRight: 19.75, phoneCy: 19.75,
+  );
+  static const hospital = _CallButtonLayout(
+    iconCx: 14.25, iconCy: 21.25,
+    titleLeft: 27.2, titleSize: 15, titleBaseline: 20.25,
+    roleLeft: 26.8, roleBaseline: 30.25,
+    phoneCxFromRight: 16.25, phoneCy: 19.75,
+  );
+  static const police = _CallButtonLayout(
+    iconCx: 16.25, iconCy: 19.75,
+    titleLeft: 31.2, titleSize: 15, titleBaseline: 20.25,
+    roleLeft: 30.8, roleBaseline: 32,
+    phoneCxFromRight: 19.75, phoneCy: 21.75,
+  );
+  static const campus = _CallButtonLayout(
+    iconCx: 12.25, iconCy: 21.25,
+    titleLeft: 22.8, titleSize: 13, titleBaseline: 18.5,
+    roleLeft: 25.9, roleBaseline: 30.25,
+    phoneCxFromRight: 18.25, phoneCy: 20.75,
+  );
+}
+
 /// Emergency call button for direct service calls (Figma "Call for help").
 ///
-/// Solid colour fill, 1dp light-grey border, 8dp radius: leading outlined
-/// service icon, semibold label, a "role • phone" caption (role and phone come
-/// from the Firestore contact) and a trailing phone icon.
+/// Solid colour fill, 1dp #DBDBDB border, 10dp radius, 43dp tall. Leading
+/// service glyph, semibold title, a "role • phone" caption (role and phone
+/// come from the Firestore contact) and a trailing outlined phone icon.
 class _EmergencyCallButton extends StatelessWidget {
   final String label;
   final String role;
   final String phone;
-  final IconData icon;
+  final Widget glyph;
+  final Size glyphSize;
   final Color color;
+  final _CallButtonLayout layout;
+  final double scaleX;
+  final double scaleY;
   final bool isAvailable;
   final VoidCallback? onCall;
 
@@ -1018,14 +1203,24 @@ class _EmergencyCallButton extends StatelessWidget {
     required this.label,
     required this.role,
     required this.phone,
-    required this.icon,
+    required this.glyph,
+    required this.glyphSize,
     required this.color,
+    required this.layout,
+    required this.scaleX,
+    required this.scaleY,
     required this.isAvailable,
     this.onCall,
   });
 
   @override
   Widget build(BuildContext context) {
+    const factor = _EmergencyTokens.baselineFactor;
+    final roleSize = 8.0 * scaleY;
+    final l = layout;
+    // Space reserved on the right for the phone icon (+ breathing room).
+    final textRight = (l.phoneCxFromRight + 11) * scaleX;
+
     return Semantics(
       button: true,
       enabled: isAvailable,
@@ -1037,54 +1232,84 @@ class _EmergencyCallButton extends StatelessWidget {
         child: Material(
           color: color,
           clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-            side: const BorderSide(
-              color: _EmergencyTokens.callBorder,
-              width: 1,
-            ),
-          ),
+          borderRadius: BorderRadius.circular(10 * scaleY),
           child: InkWell(
             onTap: isAvailable ? onCall : null,
             child: SizedBox(
-              height: _EmergencyTokens.callButtonHeight,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(7, 0, 10, 0),
-                child: Row(
-                  children: [
-                    Icon(icon, color: Colors.white, size: 16),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                height: 1.15,
-                              ),
-                            ),
-                          ),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: _buildCaption(),
-                          ),
-                        ],
+              height: _EmergencyTokens.callButtonHeight * scaleY,
+              child: Stack(
+                children: [
+                  // Service glyph.
+                  Positioned(
+                    left: l.iconCx * scaleX - glyphSize.width * scaleX / 2,
+                    top: l.iconCy * scaleY - glyphSize.height * scaleY / 2,
+                    width: glyphSize.width * scaleX,
+                    height: glyphSize.height * scaleY,
+                    child: glyph,
+                  ),
+
+                  // Title.
+                  Positioned(
+                    left: l.titleLeft * scaleX,
+                    right: textRight,
+                    top: l.titleBaseline * scaleY - l.titleSize * scaleY * factor,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: l.titleSize * scaleY,
+                          fontWeight: FontWeight.w600,
+                          height: 1.0,
+                          leadingDistribution: TextLeadingDistribution.even,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    const Icon(Icons.phone_outlined, color: Colors.white, size: 20),
-                  ],
-                ),
+                  ),
+
+                  // "Role • phone".
+                  Positioned(
+                    left: l.roleLeft * scaleX,
+                    right: textRight,
+                    top: l.roleBaseline * scaleY - roleSize * factor,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: _buildCaption(roleSize),
+                    ),
+                  ),
+
+                  // Phone icon.
+                  Positioned(
+                    right: (l.phoneCxFromRight - 10) * scaleX,
+                    top: (l.phoneCy - 10) * scaleY,
+                    width: 20 * scaleX,
+                    height: 20 * scaleY,
+                    child: Icon(
+                      Icons.phone_outlined,
+                      color: Colors.white,
+                      size: 20 * scaleY,
+                    ),
+                  ),
+
+                  // Border (painted over the fill, does not affect layout).
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10 * scaleY),
+                          border: Border.all(
+                            color: _EmergencyTokens.callBorder,
+                            width: 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -1093,26 +1318,29 @@ class _EmergencyCallButton extends StatelessWidget {
     );
   }
 
-  /// "Fireman • (046) 422 9110": regular role, small dot, bold phone number.
-  Widget _buildCaption() {
+  /// "Fireman • (046) 422 9110": light 8sp role, 2.5dp dot, bold 6sp phone.
+  Widget _buildCaption(double roleSize) {
     return Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
       children: [
         Text(
           role,
           maxLines: 1,
-          style: const TextStyle(
+          style: TextStyle(
             color: Colors.white,
-            fontSize: 8.5,
-            fontWeight: FontWeight.w400,
-            height: 1.2,
+            fontSize: roleSize,
+            fontWeight: FontWeight.w300,
+            height: 1.0,
+            leadingDistribution: TextLeadingDistribution.even,
           ),
         ),
         if (phone.isNotEmpty) ...[
-          const SizedBox(width: 7),
-          const SizedBox(
-            width: 2,
-            height: 2,
+          SizedBox(width: 7 * scaleX),
+          SizedBox(
+            width: 2.5 * scaleY,
+            height: 2.5 * scaleY,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -1120,15 +1348,16 @@ class _EmergencyCallButton extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 7),
+          SizedBox(width: 7 * scaleX),
           Text(
             phone,
             maxLines: 1,
-            style: const TextStyle(
+            style: TextStyle(
               color: Colors.white,
-              fontSize: 7.5,
+              fontSize: 6 * scaleY,
               fontWeight: FontWeight.w700,
-              height: 1.2,
+              height: 1.0,
+              leadingDistribution: TextLeadingDistribution.even,
             ),
           ),
         ],
@@ -1137,6 +1366,157 @@ class _EmergencyCallButton extends StatelessWidget {
   }
 }
 
+/// Small filled "campus security" glyph from the Figma Campus Security
+/// button (8.5 x 10.5 dp: pennant on a stem above a rounded booth with a
+/// round cut-out). No Material icon matches it.
+class _CampusSecurityGlyph extends StatelessWidget {
+  const _CampusSecurityGlyph();
+
+  @override
+  Widget build(BuildContext context) {
+    return const CustomPaint(
+      size: Size(8.5, 10.5),
+      painter: _CampusSecurityGlyphPainter(),
+    );
+  }
+}
+
+class _CampusSecurityGlyphPainter extends CustomPainter {
+  const _CampusSecurityGlyphPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Drawn on a 17 x 21 grid (the 2x Figma pixels) and scaled down.
+    canvas.scale(size.width / 17, size.height / 21);
+
+    final body = Path()
+      ..moveTo(4.5, 7)
+      ..lineTo(12.5, 7)
+      ..lineTo(17, 11)
+      ..lineTo(17, 21)
+      ..lineTo(0, 21)
+      ..lineTo(0, 11)
+      ..close();
+    final cutout = Path()
+      ..addOval(Rect.fromCircle(center: const Offset(8.5, 15), radius: 4.6));
+    final solidBody = Path.combine(PathOperation.difference, body, cutout);
+
+    final pennant = Path()
+      ..addRect(const Rect.fromLTWH(7.6, 0, 2.2, 8))
+      ..addRect(const Rect.fromLTWH(7.6, 0, 8, 3));
+
+    final paint = Paint()..color = Colors.white;
+    canvas.drawPath(solidBody, paint);
+    canvas.drawPath(pennant, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// SOS button face: solid red circle with a glossy shine on its top-left
+/// edge. Scaled by the beating animation in [_buildSosButtonSection].
+class _SosButtonFace extends StatelessWidget {
+  final double diameter;
+  final double scaleY;
+
+  const _SosButtonFace({
+    required this.diameter,
+    required this.scaleY,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: diameter,
+          height: diameter,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: _EmergencyTokens.sosRed,
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            'SOS',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 32 * scaleY,
+              fontWeight: FontWeight.w700,
+              height: 1.0,
+            ),
+          ),
+        ),
+        // Glossy shine on the button's top-left edge.
+        ClipOval(
+          child: Container(
+            width: diameter,
+            height: diameter,
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                colors: [
+                  Colors.white.withValues(alpha: 0.22),
+                  Colors.transparent,
+                ],
+                center: Alignment.topLeft,
+                radius: 0.55,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Sweeping light arc around the SOS button edge — the "shining edge".
+class _SosShineEdge extends StatelessWidget {
+  final double diameter;
+
+  const _SosShineEdge({required this.diameter});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(diameter),
+      painter: const _SosShineEdgePainter(),
+    );
+  }
+}
+
+class _SosShineEdgePainter extends CustomPainter {
+  const _SosShineEdgePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..shader = const SweepGradient(
+        colors: [
+          Colors.transparent,
+          Colors.white70,
+          Colors.white,
+          Colors.white70,
+          Colors.transparent,
+        ],
+        stops: [0.0, 0.3, 0.5, 0.7, 1.0],
+      ).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -pi / 2,
+      pi / 3,
+      false,
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SosShineEdgePainter oldDelegate) => false;
+}
 
 /// Safety info data class
 class SafetyInfo {
