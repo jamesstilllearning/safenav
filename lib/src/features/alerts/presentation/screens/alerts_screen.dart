@@ -199,9 +199,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   late TabController _tabController;
   late final List<_MissedCall> _missedCalls;
 
-  /// Placeholder badge for the Messages tab (Figma shows 5). There is no
-  /// messaging data source yet.
-  final int _messagesBadgeCount = 5;
   AlertSeverity? _selectedSeverity;
   AlertType? _selectedType;
   String _searchQuery = '';
@@ -462,7 +459,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
         tabs: [
           const Tab(height: 50, text: 'Alert'),
           Tab(height: 50, text: 'Missed calls $missedCount'),
-          Tab(height: 50, text: 'Messages $_messagesBadgeCount'),
+          const Tab(height: 50, text: 'Messages'),
         ],
         labelPadding: EdgeInsets.zero,
         labelColor: _AlertsDesign.textPrimary,
@@ -625,21 +622,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
           );
         },
         loading: () => _buildShimmerList(context),
-        error: (error, stack) =>
-            _buildErrorState(context, error.toString(), () {
-              ref.invalidate(
-                filteredAlertsProvider(
-                  FilterParams(
-                    status: watchStatus,
-                    severity: watchSeverity,
-                    type: watchType,
-                    searchQuery: _searchQuery,
-                    userRoles: userRoles,
-                    userBuildingIds: userBuildingIds,
-                  ),
-                ),
-              );
-            }),
+        error: (_, __) => _buildEmptyState(context),
       ),
     );
   }
@@ -729,19 +712,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
                 })
               : null,
         ),
-      ),
-    );
-  }
-
-  Widget _buildErrorState(
-    BuildContext context,
-    String error,
-    VoidCallback onRetry,
-  ) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: NetworkErrorState(onRetry: onRetry, customMessage: error),
       ),
     );
   }

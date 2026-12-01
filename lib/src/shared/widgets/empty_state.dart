@@ -247,8 +247,8 @@ class NotificationsEmptyState extends StatelessWidget {
 
     return EmptyState(
       icon: Icons.notifications_none,
-      title: 'No alerts',
-      message: 'You\'re all caught up. New alerts will appear here.',
+      title: 'No messages',
+      message: 'No new messages yet.',
       action: onRefresh,
       actionLabel: onRefresh != null ? 'Refresh' : null,
       actionTooltip: 'Pull to refresh',

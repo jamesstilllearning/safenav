@@ -449,9 +449,9 @@ class _MainShell extends ConsumerWidget {
                   ),
                 ),
                 _NavItem(
-                  icon: Icons.person_outline,
-                  activeIcon: Icons.person,
-                  label: 'Profile',
+                  icon: Icons.menu,
+                  activeIcon: Icons.menu,
+                  label: 'More',
                   isSelected: currentIndex == 4,
                   onTap: () => navigationShell.goBranch(4),
                 ),

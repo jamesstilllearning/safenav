@@ -59,9 +59,6 @@ class _NavTokens {
   static const Color sheetHandle = Color(0xFF5D5D5D);
   static const Color text = Colors.black;
   static const Color muted = Color(0xFF5D5D5D);
-  static const Color hint = Color(0xFF5E5E5E);
-  static const Color quickAccessLabel = Color(0xFF4A4A4A);
-  static const Color pill = Color(0xFFC4D6D8);
   static const Color blue = Color(0xFF0720C0); // Start button
   static const Color route = Color(0xFF0010BE); // route line, start dot, checkbox
   static const Color marker = Color(0xFF0020EE); // destination marker, selected chip

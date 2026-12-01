@@ -644,6 +644,7 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
                 fireStation,
                 scaleX,
                 scaleY,
+                defaultPhone: '(046) 442 9110',
               ),
             ),
             columnGap,
@@ -658,6 +659,7 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
                 hospital,
                 scaleX,
                 scaleY,
+                defaultPhone: '(046) 460 0720',
               ),
             ),
           ],
@@ -676,6 +678,7 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
                 policeStation,
                 scaleX,
                 scaleY,
+                defaultPhone: '(046) 890 2050',
               ),
             ),
             columnGap,
@@ -690,6 +693,7 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
                 campusSecurity,
                 scaleX,
                 scaleY,
+                defaultPhone: '09931522613',
               ),
             ),
           ],
@@ -718,13 +722,19 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
     _CallButtonLayout layout,
     CampusServiceContact? contact,
     double scaleX,
-    double scaleY,
-  ) {
-    final available = contact != null && contact.isActive;
+    double scaleY, {
+    String? defaultPhone,
+  }) {
+    // Prefer the Firestore contact's phone when an active contact exists;
+    // otherwise fall back to the built-in default so the button stays clickable
+    // even before the `emergency_contacts` collection is seeded.
+    final phone = (contact?.phoneNumber.trim().isNotEmpty == true
+        ? contact!.phoneNumber.trim()
+        : defaultPhone) ?? '';
+    final available = phone.isNotEmpty;
     final role = contact != null && contact.role.trim().isNotEmpty
         ? contact.role.trim()
         : defaultRole;
-    final phone = contact?.phoneNumber.trim() ?? '';
 
     return _EmergencyCallButton(
       label: label,
@@ -737,7 +747,7 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
       isAvailable: available,
       scaleX: scaleX,
       scaleY: scaleY,
-      onCall: available ? () => _makePhoneCall(contact.phoneNumber) : null,
+      onCall: available ? () => _makePhoneCall(phone) : null,
     );
   }
 

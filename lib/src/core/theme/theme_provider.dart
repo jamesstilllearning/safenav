@@ -2,6 +2,8 @@
 // Theme provider with persistence support for Light, Dark, System, and Emergency modes
 // Uses manual StateNotifierProvider (no codegen required)
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -77,6 +79,10 @@ class ThemeController extends StateNotifier<ThemeState> {
   static const String _prefsKey = 'app_theme_mode';
   static const String _emergencyKey = 'app_emergency_active';
 
+  /// Auto-mode timer: toggles the applied theme every 30 minutes while in
+  /// system/auto mode. The saved selection stays "system".
+  Timer? _autoTimer;
+
   ThemeController() : super(const ThemeState(
     themeMode: AppThemeMode.system,
     isEmergencyActive: false,
@@ -95,15 +101,24 @@ class ThemeController extends StateNotifier<ThemeState> {
         themeMode: themeMode,
         isEmergencyActive: isEmergencyActive,
       );
+
+      // In auto (system) mode, start the 30-minute theme toggle timer.
+      if (themeMode == AppThemeMode.system) {
+        _startAutoTimer();
+      }
     } catch (e) {
       debugPrint('Failed to load theme: $e');
       // Keep defaults
     }
   }
 
-  /// Set the theme mode and persist it
+  /// Set the theme mode and persist it.
+  /// When [themeMode] is [AppThemeMode.system] ("auto"), a timer toggles the
+  /// applied theme between light and dark every 30 minutes. The saved
+  /// selection stays "system"; only the applied theme is toggled.
   Future<void> setThemeMode(AppThemeMode themeMode) async {
     state = state.copyWith(themeMode: themeMode);
+    _manageAutoTimer(themeMode);
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -113,9 +128,45 @@ class ThemeController extends StateNotifier<ThemeState> {
     }
   }
 
+  void _manageAutoTimer(AppThemeMode mode) {
+    if (mode == AppThemeMode.system) {
+      _startAutoTimer();
+    } else {
+      _stopAutoTimer();
+    }
+  }
+
+  void _startAutoTimer() {
+    _stopAutoTimer();
+    _autoTimer = Timer.periodic(const Duration(minutes: 30), (_) => _toggleAutoTheme());
+  }
+
+  void _stopAutoTimer() {
+    _autoTimer?.cancel();
+    _autoTimer = null;
+  }
+
+  /// Toggles the applied theme between light and dark while in auto mode.
+  /// Does not persist, so the saved selection stays "system".
+  void _toggleAutoTheme() {
+    final next = state.themeMode == AppThemeMode.light
+        ? AppThemeMode.dark
+        : AppThemeMode.light;
+    state = state.copyWith(themeMode: next);
+  }
+
+  @override
+  void dispose() {
+    _stopAutoTimer();
+    super.dispose();
+  }
+
   /// Toggle emergency mode
   Future<void> setEmergencyMode(bool enabled) async {
     state = state.copyWith(isEmergencyActive: enabled);
+    if (enabled) {
+      _stopAutoTimer();
+    }
 
     try {
       final prefs = await SharedPreferences.getInstance();

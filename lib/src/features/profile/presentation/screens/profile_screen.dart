@@ -14,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/firestore_service.dart';
+import '../../../../core/theme/theme_provider.dart';
 import '../../../../features/admin/data/repositories/alerts_repository.dart';
 import '../../../../features/emergency/data/models/emergency_contact.dart';
 import '../../../../features/emergency/data/repositories/emergency_contacts_repository.dart';
@@ -84,7 +85,7 @@ class ProfileScreen extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildProfileHeader(context),
+          const _ProfileHeader(),
           const SizedBox(height: 42),
 
           // QUICK SETTINGS
@@ -202,84 +203,6 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
-  /// Name card: grey avatar, "edit your name" link.
-  Widget _buildProfileHeader(BuildContext context) {
-    final palette = _ProfilePalette.of(context);
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 15, 0),
-      child: Material(
-        color: palette.card,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: palette.profileBorder),
-        ),
-        child: InkWell(
-          onTap: () => _navigateToEditProfile(context),
-          child: Semantics(
-            button: true,
-            label: 'Edit your name',
-            child: Container(
-              height: 81,
-              padding: const EdgeInsets.fromLTRB(25, 0, 16, 0),
-              child: Row(
-                children: [
-                  // Figma places the avatar ~3dp above the card centre.
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: CircleAvatar(
-                      radius: 23,
-                      backgroundColor: palette.avatar,
-                    ),
-                  ),
-                  const SizedBox(width: 20),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 32,
-                            height: 1.2,
-                            fontWeight: FontWeight.w700,
-                            color: palette.name,
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.edit_outlined,
-                              size: 16,
-                              color: palette.caption,
-                            ),
-                            const SizedBox(width: 1),
-                            Text(
-                              'edit your name',
-                              style: TextStyle(
-                                fontSize: 8,
-                                height: 1.2,
-                                fontWeight: FontWeight.w700,
-                                color: palette.caption,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   /// Section label + rounded white card with dividers between rows.
   Widget _buildSection(
@@ -317,10 +240,6 @@ class ProfileScreen extends ConsumerWidget {
   }
 
   // Navigation / actions
-  void _navigateToEditProfile(BuildContext context) {
-    context.push(AppRoutes.editProfile);
-  }
-
   void _navigateToLanguage(BuildContext context) {
     context.push(AppRoutes.languagePreferences);
   }
@@ -408,6 +327,182 @@ class ProfileScreen extends ConsumerWidget {
         const SizedBox(height: 16),
         const Text('© 2024 SAFENAV CAVITE. All rights reserved.'),
       ],
+    );
+  }
+}
+
+/// Name card: grey avatar, current name, inline "edit your name" that opens a
+/// text field for editing; saves via authService.updateProfile (which also
+/// persists to Firestore through firestoreService.updateUserProfile).
+class _ProfileHeader extends ConsumerStatefulWidget {
+  const _ProfileHeader();
+
+  @override
+  ConsumerState<_ProfileHeader> createState() => _ProfileHeaderState();
+}
+
+class _ProfileHeaderState extends ConsumerState<_ProfileHeader> {
+  bool _editing = false;
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    final user = ref.read(authServiceProvider).currentUser;
+    _controller.text = user?.displayName ?? '';
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final name = _controller.text.trim();
+    if (name.isEmpty) return;
+    final auth = ref.read(authServiceProvider);
+    final result = await auth.updateProfile(displayName: name);
+    if (!mounted) return;
+    if (result.isSuccess) {
+      setState(() => _editing = false);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update name: ${result.failure.message}'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _ProfilePalette.of(context);
+    final user = ref.read(authServiceProvider).currentUser;
+    final displayName = user?.displayName ?? '';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 15, 0),
+      child: Material(
+        color: palette.card,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: palette.profileBorder),
+        ),
+        child: InkWell(
+          onTap: _editing ? null : () {
+            _controller.text = displayName;
+            setState(() => _editing = true);
+          },
+          child: Semantics(
+            button: true,
+            label: 'Edit your name',
+            child: Container(
+              height: 81,
+              padding: const EdgeInsets.fromLTRB(25, 0, 16, 0),
+              child: Row(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: CircleAvatar(
+                      radius: 23,
+                      backgroundColor: palette.avatar,
+                    ),
+                  ),
+                  const SizedBox(width: 20),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_editing) ...[
+                          TextField(
+                            controller: _controller,
+                            autofocus: true,
+                            style: TextStyle(
+                              fontSize: 32,
+                              height: 1.2,
+                              fontWeight: FontWeight.w700,
+                              color: palette.name,
+                            ),
+                            decoration: const InputDecoration(
+                              isCollapsed: true,
+                              border: InputBorder.none,
+                            ),
+                            onSubmitted: (_) => _save(),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              GestureDetector(
+                                onTap: _save,
+                                child: const Icon(
+                                  Icons.check,
+                                  size: 16,
+                                  color: Colors.green,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              GestureDetector(
+                                onTap: () {
+                                  _controller.text = displayName;
+                                  setState(() => _editing = false);
+                                },
+                                child: Text(
+                                  'Cancel',
+                                  style: TextStyle(
+                                    fontSize: 8,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: palette.caption,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ] else ...[
+                          Text(
+                            displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 32,
+                              height: 1.2,
+                              fontWeight: FontWeight.w700,
+                              color: palette.name,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 16,
+                                color: palette.caption,
+                              ),
+                              const SizedBox(width: 1),
+                              Text(
+                                'edit your name',
+                                style: TextStyle(
+                                  fontSize: 8,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.caption,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -868,6 +963,16 @@ class _ThemeSegmented extends ConsumerWidget {
     (ThemeModePreference.dark, 'Dark'),
   ];
 
+  /// Maps the persisted preference to the live [AppThemeMode] used by
+  /// [ThemeController] (and thus MaterialApp.themeMode).
+  static AppThemeMode _toAppThemeMode(ThemeModePreference preference) {
+    return switch (preference) {
+      ThemeModePreference.system => AppThemeMode.system,
+      ThemeModePreference.light => AppThemeMode.light,
+      ThemeModePreference.dark => AppThemeMode.dark,
+    };
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = _ProfilePalette.of(context);
@@ -900,6 +1005,10 @@ class _ThemeSegmented extends ConsumerWidget {
                     userPreferencesRepositoryProvider,
                   );
                   await repository.updateTheme(userId, option.$1);
+                  // Apply to the live app theme so MaterialApp switches themes.
+                  await ref.read(themeControllerProvider.notifier).setThemeMode(
+                    _ThemeSegmented._toAppThemeMode(option.$1),
+                  );
                 },
               ),
             ),
