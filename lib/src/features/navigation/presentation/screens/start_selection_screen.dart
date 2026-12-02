@@ -29,11 +29,17 @@ import 'widgets/campus_graph_map.dart';
 /// Canvas-pixel threshold within which a map tap resolves to a graph node.
 const double _kNodeTapThreshold = 18.0;
 
-/// Design tokens for the start selection screen.
+/// Design tokens sampled from the Figma "Start sharing location" frame
+/// (393 x 852 dp, measured from the exported 2x image).
 class _StartSelectionTokens {
   const _StartSelectionTokens._();
   static const Color mapBackground = Color(0xFFCCFAFF);
-  static const Color sheetHandle = Color(0xFF5D5D5D);
+  static const Color surface = Color(0xFFF6F7FB); // filter pills
+  static const Color pillBorder = Color(0xFFCCFAFF);
+  static const Color green = Color(0xFF306632); // filter pill text
+  static const Color grey = Color(0xFF5D5D5D); // subtitle, label, Cancel, chevron
+  static const Color noNode = Color(0xFF9E0003); // "No node selected"
+  static const Color blue = Color(0xFF0720C0); // Confirm
   static const Color selectedNode = Color(0xFF008000); // selected start node marker
 }
 
@@ -225,7 +231,12 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
 
   void _onConfirm(WidgetRef ref, NavigationService service) {
     final nodeId = _selectedNodeId ?? _resolveRoomToNode(ref, service)?.id;
-    if (nodeId == null) return;
+    if (nodeId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select a starting location on the map first.')),
+      );
+      return;
+    }
     final node = service.svgNode(nodeId);
     if (node == null) {
       if (!mounted) return;
@@ -263,131 +274,134 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
     final floors = _floors(service, buildingId: _filterBuildingId);
     final rooms = _filteredRooms(ref);
 
+    // Figma title line box starts 27.5dp from the frame top. The frame has no
+    // status bar, so offset from the system inset (min 24dp = Android status bar).
+    final safeTop = MediaQuery.paddingOf(context).top;
+    final headerTop = (safeTop < 24 ? 24.0 : safeTop) + 3.5;
+
     return Scaffold(
-      backgroundColor: _StartSelectionTokens.mapBackground,
+      backgroundColor: Colors.white,
       body: Column(
         children: [
-          // Header: back + title
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Row(
-                children: [
-                  AppIconButton(
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: Icons.arrow_back,
-                    tooltip: 'Back to navigation',
-                    semanticLabel: 'Back to navigation screen',
+          // Header: "<" + title + subtitle
+          Padding(
+            padding: EdgeInsets.fromLTRB(0, headerTop, 16, 0),
+            child: _StartHeader(onBack: () => Navigator.of(context).maybePop()),
+          ),
+          const SizedBox(height: 35),
+
+          // Building, floor and room filter pills (103 x 28dp, 3dp apart; the
+          // Room pill sits 2dp lower in the Figma frame)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: _FilterPill<String>(
+                    label: 'Building',
+                    value: _filterBuildingId,
+                    items: buildings,
+                    itemLabel: (id) => 'Building $id',
+                    onChanged: (value) => _onBuildingChanged(value, service),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Set Starting Location',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                ),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: _FilterPill<String>(
+                    label: 'Floor',
+                    value: _filterFloorId,
+                    items: floors,
+                    itemLabel: (id) => SvgCampusZone.floorLabel(id),
+                    onChanged: (value) => _onFloorChanged(value, service),
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: _FilterPill<String>(
+                      label: 'Room',
+                      value: _filterRoomId,
+                      items: rooms.map((r) => r.id).toList(growable: false),
+                      itemLabel: (id) {
+                        final room = rooms.firstWhere((r) => r.id == id);
+                        return '${room.displayName} (${room.categoryDisplayName})';
+                      },
+                      onChanged: (value) => _onRoomChanged(value, service),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 7),
+
+          // Navigation map card (372dp wide, 10dp corners) with the selection
+          // sheet overlapping its bottom edge.
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 11, 0),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+                      child: ColoredBox(
+                        color: _StartSelectionTokens.mapBackground,
+                        child: CampusGraphMap(
+                          controller: _controller,
+                          minScale: 0.5,
+                          maxScale: 5.0,
+                          markersBuilder: (canvasSize) {
+                            if (_selectedNodeId == null) return <Widget>[];
+                            final node = service.svgNode(_selectedNodeId!);
+                            if (node == null) return <Widget>[];
+                            final point = mapSvgPointToCanvas(
+                              Offset(node.x, node.y),
+                              canvasSize,
+                              kNavigationGraphViewBox,
+                            );
+                            return [
+                              _StartNodeMarker(
+                                left: point.dx - 12,
+                                top: point.dy - 12,
+                                node: node,
+                              ),
+                            ];
+                          },
+                          onMapTap: (canvasPoint, _) {
+                            final nearest = _nearestNode(service, canvasPoint);
+                            if (nearest != null) {
+                              setState(() {
+                                _selectedNodeId = nearest.id;
+                                _filterBuildingId = nearest.buildingId;
+                                _filterFloorId = nearest.floorId;
+                                _filterRoomId = null; // map tap clears room filter
+                              });
+                              ref.read(selectedSvgStartNodeIdProvider.notifier).state =
+                                  nearest.id;
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: _SelectionBar(
+                      selectedNodeId: _selectedNodeId,
+                      service: service,
+                      onClear: _clearSelection,
+                      onCancel: () => Navigator.of(context).maybePop(),
+                      onConfirm: () => _onConfirm(ref, service),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-
-          // Building, floor and room filters
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: _FilterDropdown<String>(
-                        label: 'Building',
-                        value: _filterBuildingId,
-                        items: buildings,
-                        itemLabel: (id) => 'Building $id',
-                        onChanged: (value) => _onBuildingChanged(value, service),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _FilterDropdown<String>(
-                        label: 'Floor',
-                        value: _filterFloorId,
-                        items: floors,
-                        itemLabel: (id) => SvgCampusZone.floorLabel(id),
-                        onChanged: (value) => _onFloorChanged(value, service),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _FilterDropdown<String>(
-                        label: 'Room',
-                        value: _filterRoomId,
-                        items: rooms.map((r) => r.id).toList(growable: false),
-                        itemLabel: (id) {
-                          final room = rooms.firstWhere((r) => r.id == id);
-                          return '${room.displayName} (${room.categoryDisplayName})';
-                        },
-                        onChanged: (value) => _onRoomChanged(value, service),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // Campus graph map with node selection
-          Expanded(
-            child: CampusGraphMap(
-              controller: _controller,
-              minScale: 0.5,
-              maxScale: 5.0,
-              markersBuilder: (canvasSize) {
-                if (_selectedNodeId == null) return <Widget>[];
-                final node = service.svgNode(_selectedNodeId!);
-                if (node == null) return <Widget>[];
-                final point = mapSvgPointToCanvas(
-                  Offset(node.x, node.y),
-                  canvasSize,
-                  kNavigationGraphViewBox,
-                );
-                return [
-                  _StartNodeMarker(
-                    left: point.dx - 12,
-                    top: point.dy - 12,
-                    node: node,
-                  ),
-                ];
-              },
-              onMapTap: (canvasPoint, _) {
-                final nearest = _nearestNode(service, canvasPoint);
-                if (nearest != null) {
-                  setState(() {
-                    _selectedNodeId = nearest.id;
-                    _filterBuildingId = nearest.buildingId;
-                    _filterFloorId = nearest.floorId;
-                    _filterRoomId = null; // map tap clears room filter
-                  });
-                  ref.read(selectedSvgStartNodeIdProvider.notifier).state = nearest.id;
-                }
-              },
-            ),
-          ),
-
-          // Selected starting location + confirm / cancel
-          _SelectionBar(
-            selectedNodeId: _selectedNodeId,
-            service: service,
-            onClear: _clearSelection,
-            onCancel: () => Navigator.of(context).maybePop(),
-            onConfirm: () => _onConfirm(ref, service),
           ),
         ],
       ),
@@ -464,7 +478,81 @@ class _StartNodeMarker extends StatelessWidget {
   }
 }
 
-/// Confirm / cancel bar shown below the map.
+/// Header: small "<" back glyph, 15sp bold title and 11sp semibold subtitle.
+/// The title starts 27.5dp from the left edge, its line box 27.5dp from the top.
+class _StartHeader extends StatelessWidget {
+  final VoidCallback onBack;
+
+  const _StartHeader({required this.onBack});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          button: true,
+          label: 'Back to navigation screen',
+          excludeSemantics: true,
+          onTap: onBack,
+          child: InkResponse(
+            onTap: onBack,
+            radius: 22,
+            child: const SizedBox(
+              width: 27,
+              height: 44,
+              child: Align(
+                alignment: Alignment(0, -0.59), // glyph centred on the title line
+                child: Text(
+                  '<',
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    height: 1.0,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Start sharing location',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.black,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  height: 1.2,
+                ),
+              ),
+              Text(
+                'confirm your route',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: _StartSelectionTokens.grey,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// White sheet over the bottom of the map: 12dp top corners, "Starting
+/// Location" label, selected node (or red "No node selected") and the
+/// Cancel / Confirm pill buttons (126.5 x 55.5dp, 43.5dp apart).
 class _SelectionBar extends StatelessWidget {
   final String? selectedNodeId;
   final NavigationService service;
@@ -484,29 +572,26 @@ class _SelectionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final node = selectedNodeId == null ? null : service.svgNode(selectedNodeId!);
     final hasSelection = selectedNodeId != null && node != null;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 30),
+      padding: EdgeInsets.fromLTRB(13.5, 15, 13.5, 37.5 + bottomInset),
       decoration: const BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-        boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, -2))],
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Center(
-            child: _SelectionHandle(),
-          ),
-          const SizedBox(height: 10),
-          // Selected starting location
-          Text(
-            'Starting location',
+          const Text(
+            'Starting Location',
             style: TextStyle(
-              color: Colors.black54,
-              fontSize: 12,
+              color: _StartSelectionTokens.grey,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              height: 1.2,
             ),
           ),
           const SizedBox(height: 6),
@@ -519,8 +604,9 @@ class _SelectionBar extends StatelessWidget {
                       : '${node.id} · Building ${node.buildingId} · ${SvgCampusZone.floorLabel(node.floorId)}',
                   style: TextStyle(
                     fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: hasSelection ? Colors.black : Colors.black54,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                    color: hasSelection ? Colors.black : _StartSelectionTokens.noNode,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -534,25 +620,20 @@ class _SelectionBar extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              Expanded(
-                child: AppOutlinedButton(
-                  onPressed: onCancel,
-                  label: 'Cancel',
-                  size: ButtonSize.large,
+          const SizedBox(height: 25),
+          Padding(
+            padding: const EdgeInsets.only(left: 26.5, right: 22),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _SheetPillButton(label: 'Cancel', filled: false, onTap: onCancel),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: AppFilledButton(
-                  onPressed: hasSelection ? onConfirm : null,
-                  label: 'Confirm starting location',
-                  size: ButtonSize.large,
+                const SizedBox(width: 43.5),
+                Expanded(
+                  child: _SheetPillButton(label: 'Confirm', filled: true, onTap: onConfirm),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -560,32 +641,67 @@ class _SelectionBar extends StatelessWidget {
   }
 }
 
-/// Drag handle at the top of the selection bar.
-class _SelectionHandle extends StatelessWidget {
-  const _SelectionHandle();
+/// Cancel (white, 1dp #5D5D5D border) / Confirm (#0720C0) stadium button,
+/// 55.5dp tall, 15sp bold label.
+class _SheetPillButton extends StatelessWidget {
+  final String label;
+  final bool filled;
+  final VoidCallback onTap;
+
+  const _SheetPillButton({
+    required this.label,
+    required this.filled,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 22,
-      height: 4,
-      decoration: BoxDecoration(
-        color: _StartSelectionTokens.sheetHandle,
-        borderRadius: BorderRadius.circular(2),
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        color: filled ? _StartSelectionTokens.blue : Colors.white,
+        clipBehavior: Clip.antiAlias,
+        shape: StadiumBorder(
+          side: filled
+              ? BorderSide.none
+              : const BorderSide(color: _StartSelectionTokens.grey),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 55.5,
+            child: Center(
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: filled ? Colors.white : _StartSelectionTokens.grey,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-/// Filter dropdown for building / floor / room selection.
-class _FilterDropdown<T> extends StatelessWidget {
+/// Building / floor / room filter: 103 x 28dp stadium pill (#F6F7FB, 1dp
+/// #CCFAFF border) with a 12sp semibold green label and a small "v" chevron
+/// centred 12.5dp from the right edge.
+class _FilterPill<T> extends StatelessWidget {
   final String label;
   final T? value;
   final List<T> items;
   final String Function(T) itemLabel;
   final ValueChanged<T?> onChanged;
 
-  const _FilterDropdown({
+  const _FilterPill({
     required this.label,
     required this.value,
     required this.items,
@@ -593,26 +709,77 @@ class _FilterDropdown<T> extends StatelessWidget {
     required this.onChanged,
   });
 
+  static const TextStyle _pillText = TextStyle(
+    color: _StartSelectionTokens.green,
+    fontSize: 12,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+  );
+
   @override
   Widget build(BuildContext context) {
-    return DropdownButton<T>(
-      value: value,
-      isExpanded: true,
-      hint: Text(label),
-      items: items
-          .map(
-            (item) => DropdownMenuItem<T>(
-              value: item,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 103),
+      child: Container(
+        width: double.infinity,
+        height: 28,
+        padding: const EdgeInsets.only(left: 11),
+        decoration: BoxDecoration(
+          color: _StartSelectionTokens.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _StartSelectionTokens.pillBorder),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<T>(
+            value: value,
+            isExpanded: true,
+            isDense: true,
+            dropdownColor: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            icon: const Padding(
+              padding: EdgeInsets.only(left: 6, right: 10),
               child: Text(
-                itemLabel(item),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
+                'v',
+                style: TextStyle(
+                  color: _StartSelectionTokens.grey,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  height: 1.0,
+                ),
               ),
             ),
-          )
-          .toList(),
-      onChanged: items.isEmpty ? null : onChanged,
+            hint: Text(label, maxLines: 1, style: _pillText),
+            disabledHint: Text(label, maxLines: 1, style: _pillText),
+            selectedItemBuilder: (context) => items
+                .map(
+                  (item) => Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      itemLabel(item),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _pillText,
+                    ),
+                  ),
+                )
+                .toList(),
+            items: items
+                .map(
+                  (item) => DropdownMenuItem<T>(
+                    value: item,
+                    child: Text(
+                      itemLabel(item),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, color: Colors.black),
+                    ),
+                  ),
+                )
+                .toList(),
+            onChanged: items.isEmpty ? null : onChanged,
+          ),
+        ),
+      ),
     );
   }
 }

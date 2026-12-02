@@ -93,6 +93,7 @@ dev_dependencies:
   build_runner: ^2.17.1
   freezed: ^4.0.3
   json_serializable: ^6.15.2
+  flutter_launcher_icons: ^0.14.1
 
 flutter:
   uses-material-design: true
@@ -106,9 +107,18 @@ flutter:
     - assets/config/gcp_config.schema.json
     - assets/threejs/digital_twin_scene.html
     - assets/maps/campus.png
+    - "assets/maps/navigation/navigation.map 1.png"
     - assets/maps/navigation_graph.svg
     - assets/maps/navigation/edge_mapping.json
     - assets/maps/navigation/graph_validation_report.json
     - assets/maps/navigation/navigation_graph.json
     - assets/maps/navigation/node_mapping.json
     - "assets/earist_logo/earist logo.jpg"
+
+flutter_icons:
+  android: true
+  ios: false
+  image_path: "assets/earist_logo/safenav_logo.png"
+  adaptive_icon_background: "#8B0000"
+  adaptive_icon_foreground: "assets/earist_logo/safenav_logo.png"
+  remove_alpha_ios: true

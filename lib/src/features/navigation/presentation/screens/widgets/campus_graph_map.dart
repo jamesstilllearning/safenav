@@ -1,21 +1,20 @@
 /// SAFENAV CAVITE - Campus navigation graph map widget.
 ///
-/// Renders `assets/maps/navigation/navigation_graph.svg` inside an
+/// Renders `assets/maps/navigation/navigation.map 1.png` inside an
 /// [InteractiveViewer] so users can zoom and pan the campus navigation graph.
-/// The SVG is painted with [BoxFit.contain]: the complete graph stays visible
+/// The image is painted with [BoxFit.contain]: the complete map stays visible
 /// and its original proportions are preserved. An optional custom-paint
 /// overlay and positioned markers are drawn in the same viewBox space so they
 /// stay aligned with the graph while zooming and panning.
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
-/// Asset path of the campus navigation graph SVG (declated in pubspec.yaml).
-const String kNavigationGraphSvg = 'assets/maps/navigation_graph.svg';
+/// Asset path of the campus navigation map PNG (declared in pubspec.yaml).
+const String kNavigationGraphMap = 'assets/maps/navigation/navigation.map 1.png';
 
-/// SVG viewBox dimensions of assets/maps/navigation_graph.svg.
-const Size kNavigationGraphViewBox = Size(6223, 4087);
+/// Pixel dimensions of assets/maps/navigation/navigation.map 1.png.
+const Size kNavigationGraphViewBox = Size(8256, 4608);
 
 /// Maps [point] from SVG viewBox space to canvas space for an SVG painted
 /// with BoxFit.contain inside [canvasSize].
@@ -111,7 +110,7 @@ class CampusGraphMap extends StatelessWidget {
     this.highlightColor = const Color(0xFF0010BE),
   });
 
-  Widget _buildSvgError(BuildContext context, Object error, StackTrace stackTrace) {
+  Widget _buildMapError(BuildContext context, Object error, StackTrace? stackTrace) {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -124,7 +123,7 @@ class CampusGraphMap extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'The navigation graph illustration could not be rendered.',
+            'The navigation map illustration could not be rendered.',
             style: Theme.of(context).textTheme.bodySmall,
             textAlign: TextAlign.center,
           ),
@@ -143,29 +142,29 @@ class CampusGraphMap extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final canvasSize = constraints.biggest;
-          final svgContent = backgroundOpacity < 1.0
+          final mapImage = backgroundOpacity < 1.0
               ? Opacity(
                   opacity: backgroundOpacity,
-                  child: SvgPicture.asset(
-                    kNavigationGraphSvg,
+                  child: Image.asset(
+                    kNavigationGraphMap,
                     width: canvasSize.width,
                     height: canvasSize.height,
                     fit: BoxFit.contain,
                     alignment: Alignment.center,
-                    errorBuilder: _buildSvgError,
+                    errorBuilder: _buildMapError,
                   ),
                 )
-              : SvgPicture.asset(
-                  kNavigationGraphSvg,
+              : Image.asset(
+                  kNavigationGraphMap,
                   width: canvasSize.width,
                   height: canvasSize.height,
                   fit: BoxFit.contain,
                   alignment: Alignment.center,
-                  errorBuilder: _buildSvgError,
+                  errorBuilder: _buildMapError,
                 );
           final mapContent = Stack(
             children: [
-              svgContent,
+              mapImage,
               if (overlayPainter != null)
                 Positioned.fill(child: CustomPaint(painter: overlayPainter!)),
               if (highlightNodeIds != null ||

@@ -2,7 +2,7 @@
 ///
 /// Destination selection screen for the campus navigation system.
 ///
-/// Renders the campus navigation graph (`assets/maps/navigation/navigation_graph.svg`)
+/// Renders the campus navigation map (`assets/maps/navigation/navigation.map 1.png`)
 /// and lets the user pick a destination zone (building · floor) derived from the
 /// actual graph data. Tapping Route validates the selection and opens the route
 /// screen, passing the destination's actual unique identifier.
