@@ -1,22 +1,14 @@
 /// SAFENAV CAVITE - Navigation Screen
-///
-/// Navigation and routing screen with search, route preview, and active navigation.
-///
-/// Visual design follows the Figma "Navigate (1)" (destination selection) and
-/// "Navigate (2)" (route preview) references:
-/// - Navigate (1): full-bleed campus map, "Navigate" title, floating white
-///   search bar, white bottom sheet with a "Quick access" 2x2 grid of pill
-///   buttons (Library / OSA / Canteen / Clinic).
-/// - Navigate (2): same map and title, the search bar becomes a back-arrow +
-///   destination name bar, floor chips 3 / 2 / 1 / G on the right, blue route
-///   line with destination marker, bottom sheet with "6 mins · 20 m", the
-///   accessible-route checkbox and a blue "Start" button.
-///
+
 /// Navigate (1) idle state follows the latest Figma reference (393 x 852 frame,
 /// all sizes measured from the exported 2x image): white page, 24sp bold title,
-/// 360 x 48 search bar, 174 x 39 "EARIST CAVITE CAMPUS" chip, 342 x 218 map card
-/// (the interactive campus map) and a 139 x 45 "Quick access" pill. The pill is
-/// a button: it opens the Quick Access screen ([AppRoutes.quickAccessRoute]).
+/// 360 x 48 search bar (#F6F7FB), 174 x 39 "EARIST CAVITE CAMPUS" chip, 362 x 218
+/// map card (the interactive campus map), an "ALL ROUTES" label with a 28dp
+/// "Quick access" pill, an "All" filter chip and a list of 52dp route rows
+/// (green arrow avatar, name, favourite heart, chevron). The pill is a button:
+/// it opens the Quick Access screen ([AppRoutes.quickAccessRoute]). Tapping a
+/// route row resolves its name through the destination search, the same path
+/// as submitting the search bar. The names in [_kAllRoutes].
 ///
 /// Quick-access buttons resolve to real destinations from the parsed campus map
 /// data (buildings + rooms with real-world coordinates). No mock data is used.
@@ -66,11 +58,19 @@ class _NavTokens {
 
   // Navigate (1) idle-state tokens (sampled from the Figma export)
   static const Color background = Colors.white;
-  static const Color surface = Color(0xFFEEE7E7); // search bar + Quick access pill
-  static const Color campusChip = Color(0xFFD9D9D9);
+  static const Color surface = Color(0xFFF6F7FB); // search bar + Quick access pill
+  static const Color campusChip = Color(0xFFF6F7FB);
   static const Color mapCardFill = Color(0xFFFFFFF5);
   static const Color mapBorder = Color(0xFFCCFAFF); // 1dp border of card + pill
-  static const Color idleGrey = Color(0xFF5D5D5D); // hint, search icon, "Quick access"
+  static const Color idleGrey = Color(0xFF5D5D5D); // hint, search icon
+  static const Color quickAccessText = Color(0xFF306632);
+  static const Color sectionLabel = Color(0xFF656667); // "ALL ROUTES"
+  static const Color filterChip = Color(0xFF212226); // "All" chip
+  static const Color routeAvatarBg = Color(0xFFEEF5FF);
+  static const Color routeGreen = Color(0xFF67A16B);
+  static const Color routeGreenDark = Color(0xFF306632);
+  static const Color rowDivider = Color(0xFFF3F3F3);
+  static const Color rowIcon = Color(0xFF98999D); // heart + chevron
 
   /// Figma frame size; overlay coordinates are expressed in this space and
   /// scaled to the rendered map area.
@@ -92,6 +92,15 @@ const List<Offset> _kIllustrativeRoute = [
   Offset(200, 545),
 ];
 
+/// Route names listed under "ALL ROUTES" (Figma Navigate 1).
+const List<String> _kAllRoutes = [
+  'Registrar',
+  'Faculty office',
+  'Cashier',
+  'OSA',
+  'MB 302',
+];
+
 /// Navigation screen - Navigate tab in bottom navigation
 class NavigationScreen extends ConsumerStatefulWidget {
   const NavigationScreen({super.key});
@@ -111,6 +120,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   // Local UI state only — the campus map is a single static image so
   // per-floor map switching is not yet implemented.
   String _selectedFloor = '1';
+
+  // Favourite (heart) toggles for the route list. Local UI state only.
+  final Set<String> _favoriteRoutes = <String>{};
 
   @override
   void dispose() {
@@ -183,6 +195,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     final safeTop = MediaQuery.paddingOf(context).top;
     final titleTop = (safeTop < 24 ? 24.0 : safeTop) + 5;
 
+    final query = _searchController.text.trim().toLowerCase();
+    final routes = [
+      for (final r in _kAllRoutes)
+        if (query.isEmpty || r.toLowerCase().contains(query)) r,
+    ];
+
     return Scaffold(
       backgroundColor: _NavTokens.background,
       resizeToAvoidBottomInset: false,
@@ -198,34 +216,62 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
               padding: const EdgeInsets.fromLTRB(17, 0, 16, 0), // 360dp wide
               child: _buildSearchField(),
             ),
-            const SizedBox(height: 80),
+            const SizedBox(height: 12),
             Padding(
-              padding: const EdgeInsets.fromLTRB(25, 0, 26, 0),
+              padding: const EdgeInsets.fromLTRB(16, 0, 15, 0), // 362dp wide
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const _CampusLabelChip(label: 'EARIST CAVITE CAMPUS'),
                   const SizedBox(height: 7),
                   _buildCampusMapCard(),
-                  const SizedBox(height: 7),
-                  _QuickAccessPill(
-                    onTap: () => context.push(AppRoutes.quickAccessRoute),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(left: 6, top: 5),
+                        child: _SectionLabel(label: 'ALL ROUTES'),
+                      ),
+                      const Spacer(),
+                      _QuickAccessPill(
+                        onTap: () => context.push(AppRoutes.quickAccessRoute),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
+            const SizedBox(height: 1),
+            const Padding(
+              padding: EdgeInsets.only(left: 20),
+              child: _AllFilterChip(),
+            ),
+            const SizedBox(height: 12),
+            for (final name in routes)
+              _RouteListItem(
+                name: name,
+                favorite: _favoriteRoutes.contains(name),
+                onTap: () {
+                  _searchFocus.unfocus();
+                  _selectQuickAccessDestination(name);
+                },
+                onToggleFavorite: () => setState(() {
+                  if (!_favoriteRoutes.remove(name)) _favoriteRoutes.add(name);
+                }),
+              ),
           ],
         ),
       ),
     );
   }
 
-  /// Map card: 342 x 218dp, 1dp #CCFAFF border, 12dp corners, holding the
+  /// Map card: 362 x 218dp, 1dp #CCFAFF border, 12dp corners, holding the
   /// interactive campus map. The recenter button sits in its top-right corner.
   Widget _buildCampusMapCard() {
     const radius = 12.0;
     return AspectRatio(
-      aspectRatio: 342 / 218,
+      aspectRatio: 362 / 218,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: _NavTokens.mapCardFill,
@@ -240,6 +286,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                 child: _CampusMap(
                   controller: _mapController,
                   backgroundColor: _NavTokens.mapCardFill,
+                  fit: BoxFit.cover,
                 ),
               ),
               Positioned(top: 4, right: 4, child: _buildRecenterButton()),
@@ -250,7 +297,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     );
   }
 
-  /// Search bar: 360 x 48dp, #EEE7E7, 12dp corners. 18dp icon centred 19dp from
+  /// Search bar: 360 x 48dp, #F6F7FB, 12dp corners. 16dp icon centred 19dp from
   /// the left edge, 16sp hint starting 44dp from the left edge (#5D5D5D).
   Widget _buildSearchField() {
     final hasText = _searchController.text.isNotEmpty;
@@ -263,9 +310,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
       ),
       child: Row(
         children: [
-          const SizedBox(width: 10),
-          const Icon(Icons.search, size: 18, color: _NavTokens.idleGrey),
-          const SizedBox(width: 16),
+          const SizedBox(width: 11),
+          const Icon(Icons.search, size: 16, color: _NavTokens.idleGrey),
+          const SizedBox(width: 17),
           Expanded(
             child: TextField(
               controller: _searchController,
@@ -668,10 +715,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
 class _CampusMap extends StatelessWidget {
   final TransformationController controller;
   final Color backgroundColor;
+  final BoxFit fit;
 
   const _CampusMap({
     required this.controller,
     this.backgroundColor = _NavTokens.mapBackground,
+    this.fit = BoxFit.contain,
   });
 
   @override
@@ -692,7 +741,7 @@ class _CampusMap extends StatelessWidget {
                 'assets/maps/campus.png',
                 width: size.width,
                 height: size.height,
-                fit: BoxFit.contain,
+                fit: fit,
                 alignment: Alignment.center,
                 errorBuilder: _buildImageError,
               ),
@@ -767,8 +816,8 @@ class _SheetHandle extends StatelessWidget {
   }
 }
 
-/// Campus label chip: 174 x 39dp, #D9D9D9, 12dp corners, 10sp medium black
-/// label starting 18.5dp from the left edge.
+/// Campus label chip: 174 x 39dp, #F6F7FB, 12dp corners, 10sp medium black
+/// label centred.
 class _CampusLabelChip extends StatelessWidget {
   final String label;
 
@@ -779,8 +828,7 @@ class _CampusLabelChip extends StatelessWidget {
     return Container(
       width: 174,
       height: 39,
-      padding: const EdgeInsets.only(left: 18.5),
-      alignment: Alignment.centerLeft,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: _NavTokens.campusChip,
         borderRadius: BorderRadius.circular(12),
@@ -799,9 +847,29 @@ class _CampusLabelChip extends StatelessWidget {
   }
 }
 
-/// "Quick access" pill: 139 x 45dp, #EEE7E7, 1dp #CCFAFF border, 19dp corners,
-/// 16sp semibold #5D5D5D label starting 20dp from the left edge. Opens the
-/// Quick Access screen.
+/// "ALL ROUTES" section label: 10sp semibold, #656667.
+class _SectionLabel extends StatelessWidget {
+  final String label;
+
+  const _SectionLabel({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      label,
+      maxLines: 1,
+      style: const TextStyle(
+        color: _NavTokens.sectionLabel,
+        fontSize: 10,
+        fontWeight: FontWeight.w600,
+        height: 1.2,
+      ),
+    );
+  }
+}
+
+/// "Quick access" pill: 28dp tall stadium, #F6F7FB, 1dp #CCFAFF border, 13sp
+/// semibold green label (#306632). Opens the Quick Access screen.
 class _QuickAccessPill extends StatelessWidget {
   final VoidCallback onTap;
 
@@ -817,23 +885,19 @@ class _QuickAccessPill extends StatelessWidget {
       child: Material(
         color: _NavTokens.surface,
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(19),
-          side: const BorderSide(color: _NavTokens.mapBorder),
-        ),
+        shape: const StadiumBorder(side: BorderSide(color: _NavTokens.mapBorder)),
         child: InkWell(
           onTap: onTap,
           child: Container(
-            width: 139,
-            height: 45,
-            padding: const EdgeInsets.only(left: 20),
-            alignment: Alignment.centerLeft,
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 9.5),
+            alignment: Alignment.center,
             child: const Text(
               'Quick access',
               maxLines: 1,
               style: TextStyle(
-                color: _NavTokens.idleGrey,
-                fontSize: 16,
+                color: _NavTokens.quickAccessText,
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
                 height: 1.2,
               ),
@@ -841,6 +905,165 @@ class _QuickAccessPill extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Selected "All" filter chip: 41 x 31dp stadium, #212226, 10sp bold white.
+class _AllFilterChip extends StatelessWidget {
+  const _AllFilterChip();
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      selected: true,
+      label: 'All routes',
+      excludeSemantics: true,
+      child: Container(
+        width: 41,
+        height: 31,
+        alignment: Alignment.center,
+        decoration: const BoxDecoration(
+          color: _NavTokens.filterChip,
+          borderRadius: BorderRadius.all(Radius.circular(16)),
+        ),
+        child: const Text(
+          'All',
+          maxLines: 1,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Route list row: 51dp content + 1dp divider (52dp pitch). 32dp #EEF5FF
+/// avatar holding a 24dp green disc with a dark-green arrow, 16sp semibold
+/// name starting 69dp from the left edge, heart centred 68dp from the right
+/// edge and an 18dp chevron. The divider runs from 63.5dp to 19.5dp from the
+/// right edge.
+class _RouteListItem extends StatelessWidget {
+  final String name;
+  final bool favorite;
+  final VoidCallback onTap;
+  final VoidCallback onToggleFavorite;
+
+  const _RouteListItem({
+    required this.name,
+    required this.favorite,
+    required this.onTap,
+    required this.onToggleFavorite,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 51,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 19.5, right: 19),
+              child: Row(
+                children: [
+                  ExcludeSemantics(
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _NavTokens.routeAvatarBg,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _NavTokens.routeGreen,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _NavTokens.routeGreenDark,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.near_me,
+                          size: 14,
+                          color: _NavTokens.routeGreenDark,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 17.5),
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: _NavTokens.text,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                  Semantics(
+                    button: true,
+                    toggled: favorite,
+                    label: favorite
+                        ? 'Remove $name from favorites'
+                        : 'Add $name to favorites',
+                    excludeSemantics: true,
+                    onTap: onToggleFavorite,
+                    child: InkResponse(
+                      onTap: onToggleFavorite,
+                      radius: 22,
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Center(
+                          child: Icon(
+                            favorite ? Icons.favorite : Icons.favorite_border,
+                            size: 22,
+                            color: favorite
+                                ? _NavTokens.routeGreenDark
+                                : _NavTokens.rowIcon,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  const ExcludeSemantics(
+                    child: Icon(
+                      Icons.chevron_right,
+                      size: 18,
+                      color: _NavTokens.rowIcon,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.only(left: 63.5, right: 19.5),
+          child: SizedBox(
+            height: 1,
+            width: double.infinity,
+            child: ColoredBox(color: _NavTokens.rowDivider),
+          ),
+        ),
+      ],
     );
   }
 }

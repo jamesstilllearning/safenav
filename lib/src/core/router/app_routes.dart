@@ -39,6 +39,9 @@ class AppRoutes {
   /// Route calculation and display route
   static const String navigationRoute = '/navigation/route';
 
+  /// Outdoor GPS road navigation route
+  static const String outdoorNavigation = '/navigation/outdoor';
+
   /// Gets the quick access route
   static String get quickAccessRoute => quickAccess;
 

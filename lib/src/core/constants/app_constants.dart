@@ -219,4 +219,72 @@ class AppConstants {
   static const bool featureBiometricAuth = false; // Requires additional setup
   static const bool featureQrCheckpoints = false; // Future enhancement
   static const bool featureMeshNetworking = false; // Future enhancement
+  static const bool featureOutdoorRoadNavigation = true;
+
+  // ===========================================================================
+  // Outdoor Road Navigation (OSRM / OpenStreetMap)
+  // ===========================================================================
+
+  /// OSRM routing server base URL.
+  ///
+  /// The public demo server (router.project-osrm.org) is used here. It is
+  /// rate-limited (~1 request/second) and intended for testing/demo purposes.
+  /// For production, self-host OSRM or use a commercial routing provider.
+  static const String osrmBaseUrl = 'https://router.project-osrm.org';
+
+  /// OSRM routing profile (driving/walking/cycling). Driving is used for
+  /// outdoor road navigation so routes follow actual drivable roads.
+  static const String osrmProfile = 'driving';
+
+  /// OSRM route request parameters
+  static const bool osrmOverviewFull = true;
+  static const bool osrmSteps = true;
+  static const bool osrmAnnotations = false;
+
+  /// EARIST Cavite Campus destination coordinates — Main Gate.
+  ///
+  /// VERIFIED: Coordinates confirmed via Google Maps for the EARIST Cavite
+  /// Campus main gate on Congressional Road, Poblacion 5, General Mariano
+  /// Alvarez, Cavite, Philippines (Plus Code: 72X5+WXQ).
+  static const double earistCaviteCampusLat = 14.2998367;
+  static const double earistCaviteCampusLng = 121.0099780;
+
+  /// EARIST Cavite Campus display name
+  static const String earistCaviteCampusName = 'EARIST Cavite Campus';
+
+  /// EARIST Cavite Campus address (verified main gate location)
+  static const String earistCaviteCampusAddress =
+      'Poblacion 5, Congressional Road, General Mariano Alvarez, Cavite 4117, Philippines';
+
+  /// Distance threshold (meters) beyond which a GPS position triggers rerouting.
+  static const double outdoorRerouteThresholdMeters = 30.0;
+
+  /// Debounce duration before triggering a reroute after deviation detected.
+  static const Duration outdoorRerouteDebounce = Duration(seconds: 8);
+
+  /// Arrival threshold (meters) for outdoor destination.
+  static const double outdoorArrivalThresholdMeters = 25.0;
+
+  /// Default outdoor navigation zoom level.
+  static const double outdoorDefaultZoom = 16.0;
+
+  // ===========================================================================
+  // Outdoor Navigation Error Messages
+  // ===========================================================================
+  static const String errorOutdoorGpsRequired =
+      'GPS location is required for outdoor navigation. Please enable location services.';
+  static const String errorOutdoorRouteFailed =
+      'Unable to calculate road route to EARIST Cavite Campus. Please try again.';
+  static const String errorOutdoorNetworkUnavailable =
+      'Network unavailable. Road routing requires an internet connection.';
+  static const String errorOutdoorDestinationUnavailable =
+      'Destination coordinates are not available.';
+
+  // ===========================================================================
+  // Outdoor Navigation Success Messages
+  // ===========================================================================
+  static const String successOutdoorRouteCalculated =
+      'Road route to EARIST Cavite Campus calculated.';
+  static const String successOutdoorRerouted =
+      'Route updated due to location change.';
 }

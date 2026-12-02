@@ -16,6 +16,7 @@ import '../../features/navigation/presentation/screens/quick_access.dart';
 import '../../features/navigation/presentation/screens/destination_directory.dart';
 import '../../features/navigation/presentation/screens/route.dart';
 import '../../features/navigation/presentation/screens/start_selection_screen.dart';
+import '../../features/outdoor_navigation/presentation/screens/outdoor_navigation_screen.dart';
 import '../../features/emergency/presentation/screens/emergency_screen.dart';
 import '../../features/emergency/presentation/screens/evacuation_route_screen.dart';
 import '../../features/alerts/presentation/screens/alerts_screen.dart';
@@ -137,6 +138,11 @@ List<RouteBase> _buildRoutes() {
                   builder: (context, state) => _NavigationDetailScreen(
                     routeId: state.pathParameters['routeId']!,
                   ),
+                ),
+                GoRoute(
+                  path: 'outdoor',
+                  name: 'outdoor-navigation',
+                  builder: (context, state) => const OutdoorNavigationScreen(),
                 ),
               ],
             ),
