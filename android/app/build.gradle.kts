@@ -44,14 +44,6 @@ android {
         }
     }
 
-    // Tell AGP a CMake build exists so Flutter's Gradle plugin skips its automatic
-    // NDK download (forceNdkDownload returns early when cmake.path is non-null).
-    // This project has no native C++ sources; the CMakeLists.txt is a no-op stub.
-    externalNativeBuild {
-        cmake {
-            path = project.file("src/main/cpp/CMakeLists.txt")
-        }
-    }
 }
 
 kotlin {
