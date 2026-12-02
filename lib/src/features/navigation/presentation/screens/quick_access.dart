@@ -24,6 +24,11 @@
 /// search bar and submit. The selected zone's pathway nodes are highlighted on
 /// the graph and its name is shown in the "To:" field.
 ///
+/// The "From:" field is tappable and opens the starting-location selection
+/// screen, where the user picks a graph node as their route origin. When both a
+/// start node and a destination zone are selected, the pathway between them is
+/// computed with Dijkstra's algorithm and drawn on the map.
+///
 /// The bottom navigation bar belongs to the app shell, not this screen.
 library;
 
@@ -48,6 +53,7 @@ class _QuickAccessTokens {
   static const Color text = Colors.black;
   static const Color mapFrame = Color(0xFFD9D9D9); // behind the graph (roads)
   static const Color blue = Color(0xFF0720C0); // Route button, node highlight
+  static const Color startGreen = Color(0xFF008000); // From marker
 }
 
 /// Figma copy for the From / To fields (kept verbatim, including "desire").
@@ -148,6 +154,30 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
     if (best != null) _selectZone(best);
   }
 
+  /// Opens the starting-location selection screen so the user can pick a graph
+  /// node as their "From" point. When the user confirms a node there,
+  /// [selectedSvgStartNodeIdProvider] is updated and this screen rebuilds to
+  /// show it in the "From:" field and draw the pathway.
+  Future<void> _selectStartingLocation(BuildContext context) async {
+    await context.push(AppRoutes.startSelectionRoute);
+  }
+
+  /// Computes the shortest pathway from the selected start node to the closest
+  /// node inside the destination zone. Returns null when no start node is
+  /// selected, the graph isn't built, or no connected path exists.
+  SvgCampusRoute? _computeRouteToDestination(
+    NavigationService service,
+    SvgCampusZone zone,
+  ) {
+    final startNodeId = ref.read(selectedSvgStartNodeIdProvider);
+    if (startNodeId == null) return null;
+    return service.computeSvgRouteToZone(
+      startNodeId: startNodeId,
+      buildingId: zone.buildingId,
+      floorId: zone.floorId,
+    );
+  }
+
   /// Validates the selected destination against the actual graph data and,
   /// when valid, retains it and opens the route screen.
   void _onRoute(NavigationService? service, List<SvgCampusZone>? zones) {
@@ -185,6 +215,7 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
     final zonesAsync = ref.watch(navigationGraphDestinationsProvider);
     final service = graphAsync.value;
     final zones = zonesAsync.value;
+    final startNodeId = ref.watch(selectedSvgStartNodeIdProvider);
 
     // Figma: title line box starts 29dp from the frame top. The frame has no
     // status bar, so offset from the system inset (min 24dp = Android status bar).
@@ -192,6 +223,28 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
     final titleTop = (safeTop < 24 ? 24.0 : safeTop) + 5;
 
     final selectedZone = zones?.firstWhereOrNull((z) => z.id == _selectedZoneId);
+    final startNode =
+        startNodeId != null && service != null ? service.svgNode(startNodeId) : null;
+
+    // Compute the pathway route when both a start node ("From") and a
+    // destination zone ("To") are selected.
+    SvgCampusRoute? route;
+    List<Offset> routePoints = const <Offset>[];
+    if (startNodeId != null && selectedZone != null && service != null) {
+      route = _computeRouteToDestination(service, selectedZone);
+      if (route != null && route.nodeIds.isNotEmpty) {
+        routePoints = route.nodeIds
+            .map((id) => service.svgNode(id)!)
+            .map((node) => Offset(node.x, node.y))
+            .toList();
+      }
+    }
+
+    // Nodes of the selected destination zone for zone highlighting (shown when
+    // no route path is drawn yet, i.e. when only "To" is selected).
+    final zoneHighlightNodes = selectedZone == null || service == null
+        ? <SvgCampusNode>[]
+        : service.svgNodesInZone(selectedZone.buildingId, selectedZone.floorId);
 
     return Scaffold(
       backgroundColor: _QuickAccessTokens.background,
@@ -235,7 +288,15 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
               padding: const EdgeInsets.fromLTRB(16, 0, 15, 0),
               child: AspectRatio(
                 aspectRatio: 362 / 387,
-                child: _buildMap(service, zones, selectedZone),
+                child: _buildMap(
+                  service: service,
+                  zones: zones,
+                  selectedZone: selectedZone,
+                  startNode: startNode,
+                  route: route,
+                  routePoints: routePoints,
+                  zoneHighlightNodes: zoneHighlightNodes,
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -244,8 +305,12 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 15, 0),
               child: _RoutePanel(
-                fromText: _kCurrentLocationText,
+                fromText: startNode != null
+                    ? 'Building ${startNode.buildingId} · Floor ${SvgCampusZone.floorLabel(startNode.floorId)}'
+                    : _kCurrentLocationText,
+                fromOnTap: service == null ? null : () => _selectStartingLocation(context),
                 toText: selectedZone?.displayName ?? _kDestinationPlaceholder,
+                toOnTap: _clearSelection,
                 onRoute: () => _onRoute(service, zones),
                 routeLabel: selectedZone == null
                     ? 'Route'
@@ -258,11 +323,15 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
     );
   }
 
-  Widget _buildMap(
-    NavigationService? service,
-    List<SvgCampusZone>? zones,
-    SvgCampusZone? selectedZone,
-  ) {
+  Widget _buildMap({
+    required NavigationService? service,
+    required List<SvgCampusZone>? zones,
+    required SvgCampusZone? selectedZone,
+    required SvgCampusNode? startNode,
+    required SvgCampusRoute? route,
+    required List<Offset> routePoints,
+    required List<SvgCampusNode> zoneHighlightNodes,
+  }) {
     final graphAsync = ref.watch(navigationSvgGraphProvider);
     final zonesAsync = ref.watch(navigationGraphDestinationsProvider);
 
@@ -285,9 +354,31 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
       );
     }
 
-    final highlightNodes = selectedZone == null
-        ? <SvgCampusNode>[]
-        : service.svgNodesInZone(selectedZone.buildingId, selectedZone.floorId);
+    // Decide what to highlight on the graph:
+    // - When a route path exists, highlight the route's nodes.
+    // - Otherwise, when only a destination zone is selected, highlight that
+    //   zone's nodes (the existing behaviour).
+    final highlightNodeIds = <String>{};
+    final nodePositions = <String, Offset>{};
+    if (route != null && routePoints.isNotEmpty) {
+      for (final id in route.nodeIds) {
+        final node = service.svgNode(id);
+        if (node != null) {
+          nodePositions[id] = Offset(node.x, node.y);
+          highlightNodeIds.add(id);
+        }
+      }
+    } else {
+      for (final node in zoneHighlightNodes) {
+        nodePositions[node.id] = Offset(node.x, node.y);
+        highlightNodeIds.add(node.id);
+      }
+    }
+
+    // Route path overlay painter (drawn when both From and To are selected).
+    final routePathPainter = route != null && routePoints.length >= 2
+        ? _RoutePathPainter(svgPoints: routePoints)
+        : null;
 
     return ColoredBox(
       color: _QuickAccessTokens.mapFrame,
@@ -304,7 +395,55 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
                         _onMapTap(details.localPosition, size, service, zones),
                     child: CampusGraphMap(
                       controller: _controller,
-                      overlayPainter: _ZoneHighlightPainter(nodes: highlightNodes),
+                      overlayPainter: routePathPainter,
+                      nodePositions: nodePositions.isEmpty ? null : nodePositions,
+                      highlightNodeIds:
+                          highlightNodeIds.isEmpty ? null : highlightNodeIds,
+                      markersBuilder: (canvasSize) {
+                        final markers = <Widget>[];
+
+                        // "From" marker: green circle at the selected start node.
+                        if (startNode != null) {
+                          final startPoint = mapSvgPointToCanvas(
+                            Offset(startNode.x, startNode.y),
+                            canvasSize,
+                            kNavigationGraphViewBox,
+                          );
+                          markers.add(
+                            _MapPoint(
+                              left: startPoint.dx - 10,
+                              top: startPoint.dy - 10,
+                              label: 'From',
+                              color: _QuickAccessTokens.startGreen,
+                            ),
+                          );
+                        }
+
+                        // "To" marker: blue circle at the destination end of the
+                        // route path (or at the zone's nearest node).
+                        final toPoint = routePoints.isNotEmpty
+                            ? routePoints.last
+                            : (selectedZone != null
+                                ? _zoneRepresentativePoint(service, selectedZone)
+                                : null);
+                        if (toPoint != null) {
+                          final canvasPoint = mapSvgPointToCanvas(
+                            toPoint,
+                            canvasSize,
+                            kNavigationGraphViewBox,
+                          );
+                          markers.add(
+                            _MapPoint(
+                              left: canvasPoint.dx - 10,
+                              top: canvasPoint.dy - 10,
+                              label: 'To',
+                              color: _QuickAccessTokens.blue,
+                            ),
+                          );
+                        }
+
+                        return markers;
+                      },
                     ),
                   ),
                 ),
@@ -314,6 +453,17 @@ class _QuickAccessScreenState extends ConsumerState<QuickAccessScreen> {
         ),
       ),
     );
+  }
+
+  /// Returns a representative SVG point for a zone (the first node's position),
+  /// used to place the "To" marker when no route path is computed yet.
+  Offset? _zoneRepresentativePoint(
+    NavigationService service,
+    SvgCampusZone zone,
+  ) {
+    final nodes = service.svgNodesInZone(zone.buildingId, zone.floorId);
+    if (nodes.isEmpty) return null;
+    return Offset(nodes.first.x, nodes.first.y);
   }
 }
 
@@ -386,15 +536,23 @@ class _SearchBar extends StatelessWidget {
 ///
 /// Vertical rhythm (dp from the panel top): From field 32 -> 56, To field
 /// 69 -> 93, Route button 116 -> 164, footer line box 186 -> 198.
+///
+/// [fromOnTap], when non-null, makes the "From:" row tappable so the user can
+/// pick a starting location. [toOnTap], when non-null, makes the "To:" row
+/// tappable (used to clear the current destination selection).
 class _RoutePanel extends StatelessWidget {
   final String fromText;
+  final VoidCallback? fromOnTap;
   final String toText;
+  final VoidCallback? toOnTap;
   final VoidCallback onRoute;
   final String routeLabel;
 
   const _RoutePanel({
     required this.fromText,
+    this.fromOnTap,
     required this.toText,
+    this.toOnTap,
     required this.onRoute,
     required this.routeLabel,
   });
@@ -411,9 +569,19 @@ class _RoutePanel extends StatelessWidget {
       child: Column(
         children: [
           const SizedBox(height: 32),
-          _FieldRow(label: 'From:', value: fromText, textInset: 11),
+          _FieldRow(
+            label: 'From:',
+            value: fromText,
+            textInset: 11,
+            onTap: fromOnTap,
+          ),
           const SizedBox(height: 13),
-          _FieldRow(label: 'To:', value: toText, textInset: 13),
+          _FieldRow(
+            label: 'To:',
+            value: toText,
+            textInset: 13,
+            onTap: toOnTap,
+          ),
           const SizedBox(height: 23),
           // Figma: button spans x 116 -> 281 (panel x 100 -> 265).
           Padding(
@@ -444,17 +612,21 @@ class _RoutePanel extends StatelessWidget {
 }
 
 /// "From:" / "To:" row: 11sp bold black label at x = 51 (panel), then a 165 x
-/// 24dp white pill (x 98 -> 263) holding 8sp bold #5D5D5D text. Read-only:
-/// the destination is chosen on the map / search bar.
+/// 24dp white pill (x 98 -> 263) holding 8sp bold #5D5D5D text.
+///
+/// When [onTap] is non-null the pill responds to taps (e.g. to pick a starting
+/// location or clear the destination).
 class _FieldRow extends StatelessWidget {
   final String label;
   final String value;
   final double textInset;
+  final VoidCallback? onTap;
 
   const _FieldRow({
     required this.label,
     required this.value,
     required this.textInset,
+    this.onTap,
   });
 
   @override
@@ -483,19 +655,25 @@ class _FieldRow extends StatelessWidget {
               height: 24,
               padding: EdgeInsets.only(left: textInset, right: 8),
               alignment: Alignment.centerLeft,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.all(Radius.circular(12)),
+                border: onTap != null
+                    ? Border.all(color: _QuickAccessTokens.blue, width: 1)
+                    : null,
               ),
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: _QuickAccessTokens.grey,
-                  fontSize: 8,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
+              child: InkWell(
+                onTap: onTap,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _QuickAccessTokens.grey,
+                    fontSize: 8,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
                 ),
               ),
             ),
@@ -586,31 +764,97 @@ class _MapMessage extends StatelessWidget {
   }
 }
 
-/// Highlights the nodes of the selected destination zone on the graph canvas.
-class _ZoneHighlightPainter extends CustomPainter {
-  final List<SvgCampusNode> nodes;
+/// A labelled marker pinned to a point on the map canvas (used for From / To).
+class _MapPoint extends StatelessWidget {
+  final double left;
+  final double top;
+  final String label;
+  final Color color;
 
-  const _ZoneHighlightPainter({required this.nodes});
+  const _MapPoint({
+    required this.left,
+    required this.top,
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: left,
+      top: top,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: Colors.black,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              background: Paint()
+                ..style = PaintingStyle.stroke
+                ..color = Colors.white
+                ..strokeWidth = 3,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Container(
+            width: 14,
+            height: 14,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Paints the calculated pathway route over the graph canvas, from the
+/// selected start node toward the destination zone. Also draws a dot at each
+/// route node.
+class _RoutePathPainter extends CustomPainter {
+  final List<Offset> svgPoints;
+
+  const _RoutePathPainter({required this.svgPoints});
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (nodes.isEmpty) return;
-    final fill = Paint()..color = _QuickAccessTokens.blue;
-    final halo = Paint()
-      ..color = _QuickAccessTokens.blue
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.0;
-    for (final node in nodes) {
-      final point = mapSvgPointToCanvas(
-        Offset(node.x, node.y),
-        size,
-        kNavigationGraphViewBox,
-      );
-      canvas.drawCircle(point, 8, halo);
-      canvas.drawCircle(point, 4.5, fill);
+    if (svgPoints.length < 2) return;
+
+    final canvasPoints = svgPoints
+        .map((p) => mapSvgPointToCanvas(p, size, kNavigationGraphViewBox))
+        .toList();
+
+    // Draw the pathway line.
+    final fullPath = Path()
+      ..moveTo(canvasPoints.first.dx, canvasPoints.first.dy);
+    for (final point in canvasPoints.skip(1)) {
+      fullPath.lineTo(point.dx, point.dy);
+    }
+    canvas.drawPath(
+      fullPath,
+      Paint()
+        ..color = _QuickAccessTokens.blue
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.5
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round
+        ..isAntiAlias = true,
+    );
+
+    // Draw a dot at each route node so the pathway is easy to follow.
+    final dot = Paint()..color = _QuickAccessTokens.blue;
+    for (final p in canvasPoints) {
+      canvas.drawCircle(p, 3.5, dot);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _ZoneHighlightPainter old) => old.nodes != nodes;
+  bool shouldRepaint(covariant _RoutePathPainter old) =>
+      old.svgPoints != svgPoints;
 }

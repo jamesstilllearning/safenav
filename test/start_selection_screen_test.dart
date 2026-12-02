@@ -96,6 +96,7 @@ void main() {
     expect(find.text('Set Starting Location'), findsOneWidget);
     expect(find.text('Building'), findsOneWidget);
     expect(find.text('Floor'), findsOneWidget);
+    expect(find.text('Room'), findsOneWidget);
   });
 
   testWidgets('RouteScreen shows route info from the computed route', (

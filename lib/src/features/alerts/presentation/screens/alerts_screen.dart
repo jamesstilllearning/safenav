@@ -197,7 +197,6 @@ class AlertsScreen extends ConsumerStatefulWidget {
 class _AlertsScreenState extends ConsumerState<AlertsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  late final List<_MissedCall> _missedCalls;
 
   AlertSeverity? _selectedSeverity;
   AlertType? _selectedType;
@@ -218,7 +217,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     // Rebuild when the selected tab changes so the body, header actions and
     // FAB follow the active tab.
     _tabController.addListener(_onTabChanged);
-    _missedCalls = _MissedCall.samples();
     _scrollController.addListener(_onScroll);
     // Initialize FCM for push notifications
     _initFCM();
@@ -442,11 +440,8 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
     );
   }
 
-  /// Segmented tab control: grey track, white selected pill, bold labels with
-  /// counts ("Missed calls 3", "Messages 5").
+  /// Segmented tab control: grey track, white selected pill, bold labels.
   Widget _buildFilterTabs(BuildContext context) {
-    final missedCount = _missedCalls.length;
-
     return Container(
       height: 50,
       margin: const EdgeInsets.symmetric(horizontal: 16),
@@ -458,7 +453,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
         controller: _tabController,
         tabs: [
           const Tab(height: 50, text: 'Alert'),
-          Tab(height: 50, text: 'Missed calls $missedCount'),
+          const Tab(height: 50, text: 'Missed calls'),
           const Tab(height: 50, text: 'Messages'),
         ],
         labelPadding: EdgeInsets.zero,
@@ -628,54 +623,30 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen>
   }
 
   Widget _buildMissedCallsList(BuildContext context) {
-    if (_missedCalls.isEmpty) return _buildEmptyState(context);
-
-    final sections = _groupMissedCalls(_missedCalls);
-
-    return ListView(
-      controller: _scrollController,
-      padding: const EdgeInsets.fromLTRB(16, 46, 16, 24),
-      children: [
-        for (var i = 0; i < sections.length; i++) ...[
-          if (i > 0) const SizedBox(height: 48),
-          Text(
-            sections[i].label,
-            style: const TextStyle(
-              fontSize: 12,
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.2,
-              color: _AlertsDesign.textPrimary,
+    // No missed calls data source is connected yet; show an honest empty state.
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.call_missed,
+              size: 64,
+              color: Colors.grey,
             ),
-          ),
-          const SizedBox(height: 13),
-          for (var j = 0; j < sections[i].calls.length; j++) ...[
-            if (j > 0) const SizedBox(height: 17),
-            _MissedCallCard(
-              call: sections[i].calls[j],
-              onCallBack: () => _onCallBack(sections[i].calls[j]),
-              onMessage: () => _onMessage(sections[i].calls[j]),
+            const SizedBox(height: 16),
+            Text(
+              'no missed calls',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
             ),
           ],
-        ],
-      ],
+        ),
+      ),
     );
-  }
-
-  void _onCallBack(_MissedCall call) {
-    _showInfo('Calling ${call.name}…');
-  }
-
-  void _onMessage(_MissedCall call) {
-    _showInfo('Messaging ${call.name} is not available yet');
-  }
-
-  void _showInfo(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-      );
   }
 
   Widget _buildShimmerList(BuildContext context) {
@@ -897,307 +868,7 @@ class _AlertsDesign {
 
   static const Color background = Color(0xFFF5F6F8);
   static const Color tabTrack = Color(0xFFEEEEEE);
-  static const Color cardFill = Colors.white;
-  static const Color cardBorder = Color(0xFFB7CBCB);
-  static const Color avatarFill = Color(0xFFD9D9D9);
-  static const Color callBack = Color(0xFFFF0000);
   static const Color textPrimary = Color(0xFF111111);
-  static const Color textSecondary = Color(0xFF4D4D4D);
-}
-
-// ============================================================================
-// Missed call model (placeholder until Firestore contacts are connected)
-// ============================================================================
-
-@immutable
-class _MissedCall {
-  const _MissedCall({
-    required this.contactId,
-    required this.name,
-    required this.role,
-    required this.time,
-  });
-
-  final String contactId;
-  final String name;
-  final String role;
-  final DateTime time;
-
-  String get initials {
-    final parts = name.trim().split(RegExp(r'\s+'))
-      ..removeWhere((p) => p.isEmpty);
-    if (parts.isEmpty) return '?';
-    if (parts.length == 1) return parts.first[0].toUpperCase();
-    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-  }
-
-  /// Sample data mirroring the Figma reference.
-  static List<_MissedCall> samples() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
-    return [
-      _MissedCall(
-        contactId: 'sample_1',
-        name: 'Claris Lucero',
-        role: 'Medic',
-        time: today.add(const Duration(hours: 9, minutes: 45)),
-      ),
-      _MissedCall(
-        contactId: 'sample_2',
-        name: 'Bryan Daniel',
-        role: 'Security',
-        time: today.add(const Duration(hours: 10, minutes: 21)),
-      ),
-      _MissedCall(
-        contactId: 'sample_3',
-        name: 'Pia Nueva',
-        role: 'Nurse',
-        time: yesterday.add(const Duration(hours: 14, minutes: 43)),
-      ),
-    ];
-  }
-}
-
-class _MissedCallSection {
-  const _MissedCallSection(this.label, this.calls);
-  final String label;
-  final List<_MissedCall> calls;
-}
-
-/// Groups calls into TODAY / YESTERDAY / dated sections, keeping input order.
-List<_MissedCallSection> _groupMissedCalls(List<_MissedCall> calls) {
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final yesterday = today.subtract(const Duration(days: 1));
-
-  const months = [
-    'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
-    'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
-  ];
-
-  String labelFor(DateTime t) {
-    final day = DateTime(t.year, t.month, t.day);
-    if (day == today) return 'TODAY';
-    if (day == yesterday) return 'YESTERDAY';
-    return '${months[t.month - 1]} ${t.day}, ${t.year}';
-  }
-
-  final sections = <_MissedCallSection>[];
-  for (final call in calls) {
-    final label = labelFor(call.time);
-    if (sections.isNotEmpty && sections.last.label == label) {
-      sections.last.calls.add(call);
-    } else {
-      sections.add(_MissedCallSection(label, [call]));
-    }
-  }
-  return sections;
-}
-
-String _formatClockTime(DateTime t) {
-  final hour12 = t.hour % 12 == 0 ? 12 : t.hour % 12;
-  final minute = t.minute.toString().padLeft(2, '0');
-  final suffix = t.hour >= 12 ? 'PM' : 'AM';
-  return '$hour12:$minute $suffix';
-}
-
-// ============================================================================
-// Missed call card (Figma: avatar, name/role, time, Call back + Message)
-// ============================================================================
-
-class _MissedCallCard extends StatelessWidget {
-  const _MissedCallCard({
-    required this.call,
-    required this.onCallBack,
-    required this.onMessage,
-  });
-
-  final _MissedCall call;
-  final VoidCallback onCallBack;
-  final VoidCallback onMessage;
-
-  static const double _avatarSize = 46;
-  static const double _buttonHeight = 32;
-  static const double _buttonMaxWidth = 105;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(24, 9, 20, 9),
-      decoration: BoxDecoration(
-        color: _AlertsDesign.cardFill,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _AlertsDesign.cardBorder),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Avatar
-          Container(
-            width: _avatarSize,
-            height: _avatarSize,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: _AlertsDesign.avatarFill,
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              call.initials,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: _AlertsDesign.textPrimary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 13),
-
-          // Name / role / time + actions
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: _avatarSize,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              call.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                height: 1.25,
-                                fontWeight: FontWeight.w700,
-                                color: _AlertsDesign.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              call.role,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                height: 1.2,
-                                fontWeight: FontWeight.w700,
-                                color: _AlertsDesign.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          _formatClockTime(call.time),
-                          style: const TextStyle(
-                            fontSize: 10,
-                            height: 1.2,
-                            fontWeight: FontWeight.w700,
-                            color: _AlertsDesign.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Padding(
-                  padding: const EdgeInsets.only(right: 2),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Flexible(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: _buttonMaxWidth,
-                          ),
-                          child: Semantics(
-                            button: true,
-                            label: 'Call back ${call.name}',
-                            child: SizedBox(
-                              width: double.infinity,
-                              height: _buttonHeight,
-                              child: FilledButton(
-                                onPressed: onCallBack,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: _AlertsDesign.callBack,
-                                  foregroundColor: Colors.white,
-                                  padding: EdgeInsets.zero,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  textStyle: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                child: const FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text('Call back'),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Flexible(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: _buttonMaxWidth + 1,
-                          ),
-                          child: Semantics(
-                            button: true,
-                            label: 'Message ${call.name}',
-                            child: SizedBox(
-                              width: double.infinity,
-                              height: _buttonHeight,
-                              child: OutlinedButton(
-                                onPressed: onMessage,
-                                style: OutlinedButton.styleFrom(
-                                  backgroundColor: Colors.white,
-                                  foregroundColor: _AlertsDesign.textPrimary,
-                                  padding: EdgeInsets.zero,
-                                  side: const BorderSide(
-                                    color: _AlertsDesign.cardBorder,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  textStyle: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                child: const FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text('Message'),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 // ============================================================================

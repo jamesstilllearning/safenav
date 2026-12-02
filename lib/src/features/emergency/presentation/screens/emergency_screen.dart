@@ -27,6 +27,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../shared/widgets/widgets.dart';
@@ -796,13 +797,12 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
                   scaleY: scaleY,
                   onPressed: _evacuationRouteNavigating
                       ? null
-                      : () {
+                      : () async {
                           setState(() => _evacuationRouteNavigating = true);
-                          Navigator.pushNamed(context, '/emergency/evacuation').then((_) {
-                            if (mounted) {
-                              setState(() => _evacuationRouteNavigating = false);
-                            }
-                          });
+                          await context.push('/emergency/evacuation');
+                          if (mounted) {
+                            setState(() => _evacuationRouteNavigating = false);
+                          }
                         },
                 ),
               ],
@@ -930,8 +930,36 @@ class _EmergencyMainScreenState extends ConsumerState<EmergencyMainScreen>
     );
   }
 
+  /// Strips non-dialable characters (spaces, parentheses, dashes) from a phone
+  /// number so it is valid in a `tel:` URI. Keeps a leading `+` for international
+  /// numbers.
+  String _cleanPhoneNumber(String phoneNumber) {
+    final buffer = StringBuffer();
+    for (var i = 0; i < phoneNumber.length; i++) {
+      final ch = phoneNumber[i];
+      if (ch == '+' && i == 0) {
+        buffer.write(ch);
+      } else if (RegExp(r'[0-9]').hasMatch(ch)) {
+        buffer.write(ch);
+      }
+    }
+    return buffer.toString();
+  }
+
   Future<void> _makePhoneCall(String phoneNumber) async {
-    final uri = Uri.parse('tel:$phoneNumber');
+    final cleaned = _cleanPhoneNumber(phoneNumber);
+    if (cleaned.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No valid phone number to dial.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+    final uri = Uri.parse('tel:$cleaned');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
     } else {

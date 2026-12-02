@@ -8,6 +8,10 @@
 /// [RouteScreen] instead of the default start node (N020). A manually selected
 /// SVG starting point is a planned route origin, not the user's verified
 /// physical location, so no GPS tracking is started as a result of this screen.
+///
+/// Room selection: after choosing a building and floor, the user can narrow the
+/// starting point to a specific room. Selecting a room resolves to the nearest
+/// graph node in that room's building/floor zone.
 library;
 
 import 'package:flutter/material.dart';
@@ -18,6 +22,8 @@ import '../../data/services/navigation_service.dart';
 import '../providers/navigation_providers.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../../shared/widgets/widgets.dart';
+import '../../../map/data/models/campus_room.dart';
+import '../../../map/presentation/providers/map_providers.dart';
 import 'widgets/campus_graph_map.dart';
 
 /// Canvas-pixel threshold within which a map tap resolves to a graph node.
@@ -46,11 +52,28 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
   String? _selectedNodeId;
   String? _filterBuildingId;
   String? _filterFloorId;
+  String? _filterRoomId;
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Rooms of the loaded campus map, optionally narrowed by the building/floor
+  /// filters, ordered by name for stable display.
+  List<CampusRoom> _filteredRooms(WidgetRef ref) {
+    final roomsAsync = ref.watch(campusRoomsProvider);
+    final rooms = roomsAsync.value ?? const <CampusRoom>[];
+    return rooms.where((room) {
+      if (_filterBuildingId != null && room.buildingId != _filterBuildingId) {
+        return false;
+      }
+      if (_filterFloorId != null && room.floorId != _filterFloorId) {
+        return false;
+      }
+      return true;
+    }).toList()..sort((a, b) => a.displayName.compareTo(b.displayName));
   }
 
   /// Nodes of the loaded graph, optionally narrowed by the building/floor
@@ -106,8 +129,37 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
     return nearest;
   }
 
+  /// Resolves the selected room to the nearest graph node in its building/floor
+  /// zone, and sets it as the start node. Returns null when no room is
+  /// selected or no graph node exists in that zone.
+  SvgCampusNode? _resolveRoomToNode(WidgetRef ref, NavigationService service) {
+    if (_filterRoomId == null) return null;
+    final rooms = _filteredRooms(ref);
+    CampusRoom? room;
+    for (final r in rooms) {
+      if (r.id == _filterRoomId) {
+        room = r;
+        break;
+      }
+    }
+    if (room == null) return null;
+
+    // Convert CampusRoom floor id (e.g. 'ground_floor') to SVG zone suffix
+    // (e.g. 'GF') and look up nodes in that zone.
+    final svgFloorSuffix = SvgCampusZone.svgFloorSuffix(room.floorId);
+    final zoneFloorId = '${room.buildingId}_$svgFloorSuffix';
+    final zoneNodes = service.svgNodesInZone(room.buildingId, zoneFloorId);
+    if (zoneNodes.isEmpty) return null;
+
+    // Pick the first node in the zone as the room's representative start node.
+    return zoneNodes.first;
+  }
+
   void _clearSelection() {
-    setState(() => _selectedNodeId = null);
+    setState(() {
+      _selectedNodeId = null;
+      _filterRoomId = null;
+    });
     ref.read(selectedSvgStartNodeIdProvider.notifier).state = null;
   }
 
@@ -115,14 +167,16 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
     setState(() {
       _filterBuildingId = value;
       // When a building filter is set, restrict floors to that building and
-      // drop the floor filter if it no longer applies.
+      // drop the floor/room filters if they no longer apply.
       if (value != null) {
         final buildingFloors = _floors(service, buildingId: value);
         if (_filterFloorId != null && !buildingFloors.contains(_filterFloorId)) {
           _filterFloorId = null;
         }
+        _filterRoomId = null;
       } else {
         _filterFloorId = null;
+        _filterRoomId = null;
       }
       // Drop the selection if it no longer matches the new filter so the user
       // is never left with an invalid starting node.
@@ -132,6 +186,7 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
             node.buildingId != value ||
             (_filterFloorId != null && node.floorId != _filterFloorId)) {
           _selectedNodeId = null;
+          ref.read(selectedSvgStartNodeIdProvider.notifier).state = null;
         }
       }
     });
@@ -140,20 +195,38 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
   void _onFloorChanged(String? value, NavigationService service) {
     setState(() {
       _filterFloorId = value;
+      _filterRoomId = null;
       if (_selectedNodeId != null) {
         final node = service.svgNode(_selectedNodeId!);
         if (node == null ||
             (_filterBuildingId != null && node.buildingId != _filterBuildingId) ||
             (value != null && node.floorId != value)) {
           _selectedNodeId = null;
+          ref.read(selectedSvgStartNodeIdProvider.notifier).state = null;
         }
       }
     });
   }
 
+  void _onRoomChanged(String? value, NavigationService service) {
+    setState(() => _filterRoomId = value);
+    // Resolve the room to a graph node and set it as the start node.
+    if (value != null) {
+      final node = _resolveRoomToNode(ref, service);
+      if (node != null) {
+        setState(() => _selectedNodeId = node.id);
+        ref.read(selectedSvgStartNodeIdProvider.notifier).state = node.id;
+      }
+    } else {
+      setState(() => _selectedNodeId = null);
+      ref.read(selectedSvgStartNodeIdProvider.notifier).state = null;
+    }
+  }
+
   void _onConfirm(WidgetRef ref, NavigationService service) {
-    if (_selectedNodeId == null) return;
-    final node = service.svgNode(_selectedNodeId!);
+    final nodeId = _selectedNodeId ?? _resolveRoomToNode(ref, service)?.id;
+    if (nodeId == null) return;
+    final node = service.svgNode(nodeId);
     if (node == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -164,7 +237,7 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
       );
       return;
     }
-    ref.read(selectedSvgStartNodeIdProvider.notifier).state = _selectedNodeId;
+    ref.read(selectedSvgStartNodeIdProvider.notifier).state = nodeId;
     if (!mounted) return;
     context.push(AppRoutes.quickAccessRoute);
   }
@@ -188,6 +261,7 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
   Widget _buildMapAndList(BuildContext context, NavigationService service) {
     final buildings = _buildings(service);
     final floors = _floors(service, buildingId: _filterBuildingId);
+    final rooms = _filteredRooms(ref);
 
     return Scaffold(
       backgroundColor: _StartSelectionTokens.mapBackground,
@@ -220,29 +294,50 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
             ),
           ),
 
-          // Building and floor filters
+          // Building, floor and room filters
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Row(
+            child: Column(
               children: [
-                Expanded(
-                  child: _FilterDropdown<String>(
-                    label: 'Building',
-                    value: _filterBuildingId,
-                    items: buildings,
-                    itemLabel: (id) => 'Building $id',
-                    onChanged: (value) => _onBuildingChanged(value, service),
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _FilterDropdown<String>(
+                        label: 'Building',
+                        value: _filterBuildingId,
+                        items: buildings,
+                        itemLabel: (id) => 'Building $id',
+                        onChanged: (value) => _onBuildingChanged(value, service),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _FilterDropdown<String>(
+                        label: 'Floor',
+                        value: _filterFloorId,
+                        items: floors,
+                        itemLabel: (id) => SvgCampusZone.floorLabel(id),
+                        onChanged: (value) => _onFloorChanged(value, service),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _FilterDropdown<String>(
-                    label: 'Floor',
-                    value: _filterFloorId,
-                    items: floors,
-                    itemLabel: (id) => SvgCampusZone.floorLabel(id),
-                    onChanged: (value) => _onFloorChanged(value, service),
-                  ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _FilterDropdown<String>(
+                        label: 'Room',
+                        value: _filterRoomId,
+                        items: rooms.map((r) => r.id).toList(growable: false),
+                        itemLabel: (id) {
+                          final room = rooms.firstWhere((r) => r.id == id);
+                          return '${room.displayName} (${room.categoryDisplayName})';
+                        },
+                        onChanged: (value) => _onRoomChanged(value, service),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -274,7 +369,13 @@ class _StartSelectionScreenState extends ConsumerState<StartSelectionScreen> {
               onMapTap: (canvasPoint, _) {
                 final nearest = _nearestNode(service, canvasPoint);
                 if (nearest != null) {
-                  setState(() => _selectedNodeId = nearest.id);
+                  setState(() {
+                    _selectedNodeId = nearest.id;
+                    _filterBuildingId = nearest.buildingId;
+                    _filterFloorId = nearest.floorId;
+                    _filterRoomId = null; // map tap clears room filter
+                  });
+                  ref.read(selectedSvgStartNodeIdProvider.notifier).state = nearest.id;
                 }
               },
             ),
@@ -476,7 +577,7 @@ class _SelectionHandle extends StatelessWidget {
   }
 }
 
-/// Filter dropdown for building / floor selection.
+/// Filter dropdown for building / floor / room selection.
 class _FilterDropdown<T> extends StatelessWidget {
   final String label;
   final T? value;
