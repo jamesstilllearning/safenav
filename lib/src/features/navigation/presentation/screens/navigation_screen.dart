@@ -738,7 +738,7 @@ class _CampusMap extends StatelessWidget {
             child: SizedBox.fromSize(
               size: size,
               child: Image.asset(
-                'assets/maps/navigation/navigation.map 1.png',
+                'assets/maps/campus.png',
                 width: size.width,
                 height: size.height,
                 fit: fit,
